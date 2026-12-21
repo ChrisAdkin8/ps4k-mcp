@@ -43,6 +43,23 @@ test('every operation in spec/operations.json is an endpoint, the auth call, or 
     for (const [operation, reason] of Object.entries(notExposed)) assert.ok(reason.length > 20, `${operation} states why it is not exposed`);
 });
 
+test('the Node version the package declares is the one the Docker image, the README, the type definitions and the lockfile use', () => {
+    const file = (name: string): string => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+    const manifest = JSON.parse(file('package.json')) as { engines: { node: string }; devDependencies: Record<string, string> };
+    const lock = JSON.parse(file('package-lock.json')) as { packages: Record<string, { version?: string; engines?: { node: string } }> };
+    const declared = /^>=(\d+)$/.exec(manifest.engines.node)?.[1];
+    assert.deepEqual(
+        {
+            image: [...file('Dockerfile').matchAll(/^FROM node:(\d+)/gm)].map((match) => match[1]),
+            readme: /It needs Node\.js (\d+) or later\./.exec(file('README.md'))?.[1],
+            types: /^\^(\d+)\./.exec(manifest.devDependencies['@types/node'] ?? '')?.[1],
+            installedTypes: lock.packages['node_modules/@types/node']?.version?.split('.')[0],
+            lockEngines: lock.packages['']?.engines?.node,
+        },
+        { image: [declared, declared], readme: declared, types: declared, installedTypes: declared, lockEngines: manifest.engines.node },
+    );
+});
+
 /** Paths of the object schemas under `schema` that accept keys they do not name. A free-form map carries a schema in `additionalProperties`. */
 function openObjects(schema: unknown, path: string): string[] {
     if (Array.isArray(schema)) return schema.flatMap((item, index) => openObjects(item, `${path}[${index}]`));
