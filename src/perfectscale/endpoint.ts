@@ -168,10 +168,26 @@ export function parseWire<S extends z.ZodType>(schema: S, value: unknown): z.out
     throw new WireMismatch(pathOf(result.error.issues[0]?.path ?? []));
 }
 
-/** `Money` arrives as `{ amount: "12.50", currency }` or with a numeric amount. Read as a number in USD. */
+/**
+ * A number the model reads as a measurement: a cost, a usage figure, a count. `null` when the
+ * field is absent or is not a number. Never 0, which reads as a real value, so a field that
+ * upstream renames must not turn into a silent $0.
+ */
+export const measurement = z.number().nullable().catch(null);
+
+/**
+ * `Money` arrives as `{ amount: "12.50", currency }` or with a numeric amount. Read as a number.
+ *
+ * The server tells the model that money is USD, so any other currency fails the response. It
+ * is thrown and not reported as an issue, because callers wrap an optional amount in
+ * `.catch(null)`, which would turn an issue into a missing value. An absent currency is accepted.
+ */
 export const money = z
-    .looseObject({ amount: z.union([z.number(), z.string()]) })
-    .transform(({ amount }) => (typeof amount === 'number' ? amount : Number(amount)))
+    .looseObject({ amount: z.union([z.number(), z.string()]), currency: z.unknown().optional() })
+    .transform(({ amount, currency }) => {
+        if (currency !== undefined && currency !== null && currency !== 'USD') throw new WireMismatch('$..currency');
+        return typeof amount === 'number' ? amount : Number(amount);
+    })
     .pipe(z.number().refine(Number.isFinite));
 
 /** A list whose malformed elements are dropped rather than failing the whole response. Reports how many were dropped. */

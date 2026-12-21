@@ -32,8 +32,11 @@ export function compact(value: JsonObject): JsonObject {
     return out;
 }
 
-/** Round money and other derived figures so rows do not carry float noise. */
-export function round(value: number, digits = 2): number {
+/** Round money and other derived figures so rows do not carry float noise. A missing figure stays missing. */
+export function round(value: number, digits?: number): number;
+export function round(value: number | null, digits?: number): number | null;
+export function round(value: number | null, digits = 2): number | null {
+    if (value === null) return null;
     const factor = 10 ** digits;
     return Math.round(value * factor) / factor;
 }

@@ -7,18 +7,18 @@ import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
 import { type JsonObject, round } from '../json.js';
-import { CAMEL_BODY, dataOf, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
+import { CAMEL_BODY, dataOf, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { resolveCluster, resolveClusters } from './clusters.js';
 
 const optionalMoney = money.nullish().catch(null);
-const hoursSchema = z.looseObject({ absolute: z.number().catch(0), pct: z.number().catch(0) }).nullish().catch(null);
+const hoursSchema = z.looseObject({ absolute: measurement, pct: measurement }).nullish().catch(null);
 
 const summarySchema = z.looseObject({
     totalCost: money,
     baselineCost: money,
     realizedSavings: money,
-    realizedSavingsPct: z.number().catch(0),
+    realizedSavingsPct: measurement,
     automatedCost: optionalMoney,
     notAutomatedCost: optionalMoney,
     resiliencyIssuesAddressed: z.number().nullish().catch(null),
@@ -35,7 +35,7 @@ const rowSchema = z.looseObject({
     pricingSource: z.string().nullish().catch(null),
     totalCost: optionalMoney,
     realizedSavings: optionalMoney,
-    realizedSavingsPct: z.number().catch(0),
+    realizedSavingsPct: measurement,
     cpuCoreHoursSaved: hoursSchema,
     memoryGbHoursSaved: hoursSchema,
 });

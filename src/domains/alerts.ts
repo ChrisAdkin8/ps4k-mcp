@@ -7,7 +7,7 @@ import { fail, ToolError } from '../failure.js';
 import type { JsonObject, JsonValue } from '../json.js';
 import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
-import { dataOf, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
+import { dataOf, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { resolveClusters } from './clusters.js';
 
@@ -125,7 +125,7 @@ export const endpoints = {
     alertSummary: read({
         method: 'GET',
         path: '/alerts/summary',
-        parse: dataOf(z.looseObject({ active: z.record(z.string(), z.number().catch(0)) })),
+        parse: dataOf(z.looseObject({ active: z.record(z.string(), measurement) })),
     }),
     alertFacets: read({
         method: 'POST',

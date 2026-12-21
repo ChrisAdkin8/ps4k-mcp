@@ -5,7 +5,7 @@
 import * as z from 'zod/v4';
 
 import type { JsonObject } from '../json.js';
-import { paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
+import { measurement, paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, rows, type Tool } from '../tooling/tool.js';
 import { resolveClusters } from './clusters.js';
 
@@ -14,7 +14,7 @@ const indicatorSchema = z
     .looseObject({ name: z.string(), type: z.string().catch(''), severity: z.number().optional().catch(undefined), severityLevel: z.number().optional().catch(undefined) })
     .transform(({ name, type, severity, severityLevel }) => ({ name, type, severity: severity ?? severityLevel ?? 0 }));
 
-const numbers = z.record(z.string(), z.number().catch(0)).catch({});
+const numbers = z.record(z.string(), measurement).catch({});
 
 const entrySchema = z.looseObject({
     started_at: z.string(),
@@ -48,8 +48,8 @@ export const endpoints = {
  */
 export function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
     const { cpu, memory } = entry.container;
-    const change = (before: number | undefined, after: number | undefined): JsonObject | undefined =>
-        before === undefined && after === undefined ? undefined : { before: before ?? null, after: after ?? null };
+    const change = (before: number | null | undefined, after: number | null | undefined): JsonObject | undefined =>
+        before == null && after == null ? undefined : { before, after };
     return {
         at: entry.started_at,
         cluster: entry.cluster_name || entry.cluster_uid,

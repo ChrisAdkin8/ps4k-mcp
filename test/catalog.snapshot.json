@@ -25,7 +25,7 @@
   {
     "name": "ps_list_workloads",
     "title": "List workloads",
-    "description": "Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical. A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.",
+    "description": "Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical. A figure PerfectScale did not send is left out, never shown as 0. The result then carries missing, the number of matched workloads without each figure. Totals leave those out and they rank last. A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.",
     "arguments": [
       "cluster",
       "period",
@@ -51,7 +51,7 @@
   {
     "name": "ps_summarize_workloads",
     "title": "Summarize workloads",
-    "description": "Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.",
+    "description": "Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. A figure PerfectScale did not send is left out, never shown as 0. The result then carries missing, the number of matched workloads without each figure. Totals leave those out and they rank last. A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.",
     "arguments": [
       "cluster",
       "period",

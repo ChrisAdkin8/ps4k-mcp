@@ -7,7 +7,7 @@ import * as z from 'zod/v4';
 import { fail } from '../failure.js';
 import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
-import { dataOf, lenientArray, noBody, read, shape, write } from '../perfectscale/endpoint.js';
+import { dataOf, lenientArray, measurement, noBody, read, shape, write } from '../perfectscale/endpoint.js';
 import { destructiveTool, listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 
 const clusterSchema = z.looseObject({
@@ -20,7 +20,7 @@ const clusterSchema = z.looseObject({
 });
 
 const clusterDetailSchema = clusterSchema.extend({
-    emission: z.record(z.string(), z.number().catch(0)).catch({}),
+    emission: z.record(z.string(), measurement).catch({}),
 });
 
 export type Cluster = z.output<typeof clusterSchema>;

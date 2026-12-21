@@ -14,7 +14,7 @@ import { fail } from '../failure.js';
 import { type JsonObject, round } from '../json.js';
 import { paginate } from '../paging.js';
 import type { Fetched, PsReader } from '../perfectscale/client.js';
-import { lenientArray, parseWire, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
+import { lenientArray, measurement, parseWire, read, shape, type UpstreamResponse, WireMismatch } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { clusterArg, type ClusterRef, resolveCluster } from './clusters.js';
 
@@ -68,17 +68,10 @@ const indicatorsSchema = lenientArray(indicatorSchema)
     .catch([]);
 
 const resourcesSchema = z
-    .looseObject({
-        cpuRequestCores: z.number().catch(0),
-        cpuLimitCores: z.number().catch(0),
-        memoryRequestMiB: z.number().catch(0),
-        memoryLimitMiB: z.number().catch(0),
-    })
-    .catch({ cpuRequestCores: 0, cpuLimitCores: 0, memoryRequestMiB: 0, memoryLimitMiB: 0 });
+    .looseObject({ cpuRequestCores: measurement, cpuLimitCores: measurement, memoryRequestMiB: measurement, memoryLimitMiB: measurement })
+    .catch({ cpuRequestCores: null, cpuLimitCores: null, memoryRequestMiB: null, memoryLimitMiB: null });
 
-const percentilesSchema = z
-    .looseObject({ p90: z.number().catch(0), p95: z.number().catch(0), p100: z.number().catch(0) })
-    .catch({ p90: 0, p95: 0, p100: 0 });
+const percentilesSchema = z.looseObject({ p90: measurement, p95: measurement, p100: measurement }).catch({ p90: null, p95: null, p100: null });
 
 const containerSchema = z.looseObject({
     name: z.string(),
@@ -110,15 +103,9 @@ const containersSchema = z
     .transform(({ items }) => items)
     .catch([]);
 
-const pastCostSchema = z
-    .looseObject({ totalCost: z.number().catch(0), wastedCost: z.number().catch(0), costPerHour: z.number().catch(0) })
-    .optional()
-    .catch(undefined);
+const pastCostSchema = z.looseObject({ totalCost: measurement, wastedCost: measurement, costPerHour: measurement }).optional().catch(undefined);
 
-const nextCostSchema = z
-    .looseObject({ costIncrease: z.number().catch(0), potentialSavings: z.number().catch(0) })
-    .optional()
-    .catch(undefined);
+const nextCostSchema = z.looseObject({ costIncrease: measurement, potentialSavings: measurement }).optional().catch(undefined);
 
 /**
  * The aggregate "Collapsed Ephemeral Pods" row carries empty strings where real workloads carry
@@ -131,8 +118,8 @@ const workloadSchema = z
         name: z.string(),
         type: z.string().catch(''),
         namespace: z.string().catch(''),
-        runningMinutes: z.number().catch(0),
-        replicasCounts: z.looseObject({ avgCount: z.number().catch(0), maxCount: z.number().catch(0) }).catch({ avgCount: 0, maxCount: 0 }),
+        runningMinutes: measurement,
+        replicasCounts: z.looseObject({ avgCount: measurement, maxCount: measurement }).catch({ avgCount: null, maxCount: null }),
         optimizationPolicy: z.string().catch(''),
         automationStatus: z.string().catch(''),
         muteStatus: z
@@ -170,11 +157,11 @@ const workloadSchema = z
             muted: wire.muteStatus.isMuted,
             muteExpires: wire.muteStatus.expires ?? wire.muteStatus.muteExpiry ?? null,
             cost: {
-                total: past?.totalCost ?? 0,
-                wasted: past?.wastedCost ?? 0,
-                perHour: past?.costPerHour ?? 0,
-                potentialSavings: next?.potentialSavings ?? 0,
-                costIncrease: next?.costIncrease ?? 0,
+                total: past?.totalCost ?? null,
+                wasted: past?.wastedCost ?? null,
+                perHour: past?.costPerHour ?? null,
+                potentialSavings: next?.potentialSavings ?? null,
+                costIncrease: next?.costIncrease ?? null,
             },
             labels: wire.workloadLabels,
             indicators: mergeIndicators(wire.indicators, wire.containers),
@@ -212,6 +199,17 @@ export interface WorkloadSnapshot {
 
 const snapshotSchema = z.looseObject({ data: lenientArray(workloadSchema) });
 
+/**
+ * The cost fields every total and ranking is built on. One that is missing on every workload of
+ * a snapshot was renamed or dropped upstream. That fails the response, because totals over
+ * nothing would describe a cluster that costs and wastes $0.
+ */
+const REQUIRED_COSTS = [
+    ['total', '$.data[*].costAnalysis.past30Days.totalCost'],
+    ['wasted', '$.data[*].costAnalysis.past30Days.wastedCost'],
+    ['potentialSavings', '$.data[*].costAnalysis.next30Days.potentialSavings'],
+] as const;
+
 export function parseSnapshot(response: UpstreamResponse): WorkloadSnapshot {
     const { items, dropped } = parseWire(snapshotSchema, response.body).data;
     const list: Workload[] = [];
@@ -224,6 +222,9 @@ export function parseSnapshot(response: UpstreamResponse): WorkloadSnapshot {
         }
         list.push(workload);
         byId.set(workload.id, workload);
+    }
+    for (const [field, where] of REQUIRED_COSTS) {
+        if (list.length > 0 && list.every((workload) => workload.cost[field] === null)) throw new WireMismatch(where);
     }
     return { list, byId, ephemeral, malformed: dropped };
 }
@@ -265,6 +266,9 @@ const filterArgs = {
     labels: z.record(z.string(), z.string()).optional().describe('Keep workloads carrying all of these Kubernetes labels.'),
 };
 
+const MISSING_FIGURES =
+    'A figure PerfectScale did not send is left out, never shown as 0. The result then carries missing, the number of matched workloads without each figure. Totals leave those out and they rank last.';
+
 const LABEL_KEY_FORMS =
     'A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.';
 
@@ -300,6 +304,7 @@ export interface WorkloadGroup {
     readonly at_risk: number;
     readonly wasteful: number;
     readonly totals: WorkloadTotals;
+    readonly missing: JsonObject | undefined;
 }
 
 /* Pure reductions. Unit-tested directly against fixture snapshots. */
@@ -367,7 +372,9 @@ export function matchWorkloads(list: readonly Workload[], filter: WorkloadFilter
     );
 }
 
-function metricOf(workload: Workload, metric: Exclude<WorkloadMetric, 'name' | 'risk'>): number {
+type MoneyMetric = Exclude<WorkloadMetric, 'name' | 'risk'>;
+
+function metricOf(workload: Workload, metric: MoneyMetric): number | null {
     switch (metric) {
         case 'wasted_cost':
             return workload.cost.wasted;
@@ -387,28 +394,50 @@ function compareBy<T>(primary: (a: T, b: T) => number, order: Order, tieBreak: (
 
 const byId = (a: Workload, b: Workload): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-/** Stable. Ties break on `id`, so offset cursors stay valid for as long as the snapshot is cached. */
-export function rankWorkloads(list: readonly Workload[], metric: WorkloadMetric, order: Order | undefined): readonly Workload[] {
-    const direction = order ?? (metric === 'name' ? 'asc' : 'desc');
-    const primary =
-        metric === 'name'
-            ? (a: Workload, b: Workload) => a.name.localeCompare(b.name)
-            : metric === 'risk'
-              ? (a: Workload, b: Workload) => maxSeverity(a, 'risk') - maxSeverity(b, 'risk') || a.cost.total - b.cost.total
-              : (a: Workload, b: Workload) => metricOf(a, metric) - metricOf(b, metric);
-    return [...list].sort(compareBy(primary, direction, byId));
+/** Compares two figures in the direction of `sign`. A missing figure ranks last in both directions. */
+function compareFigures(a: number | null, b: number | null, sign: 1 | -1): number {
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+    return sign * (a - b);
 }
 
+/** Stable. Ties break on `id`, so offset cursors stay valid for as long as the snapshot is cached. */
+export function rankWorkloads(list: readonly Workload[], metric: WorkloadMetric, order: Order | undefined): readonly Workload[] {
+    const sign = (order ?? (metric === 'name' ? 'asc' : 'desc')) === 'asc' ? 1 : -1;
+    const primary =
+        metric === 'name'
+            ? (a: Workload, b: Workload) => sign * a.name.localeCompare(b.name)
+            : metric === 'risk'
+              ? (a: Workload, b: Workload) => sign * (maxSeverity(a, 'risk') - maxSeverity(b, 'risk')) || compareFigures(a.cost.total, b.cost.total, sign)
+              : (a: Workload, b: Workload) => compareFigures(metricOf(a, metric), metricOf(b, metric), sign);
+    return [...list].sort((a, b) => primary(a, b) || byId(a, b));
+}
+
+function sumOf(list: readonly Workload[], metric: MoneyMetric): number {
+    return list.reduce((sum, workload) => sum + (metricOf(workload, metric) ?? 0), 0);
+}
+
+/** Sums of the figures that are present. `missingFigures` says how many were not. */
 export function totalWorkloads(list: readonly Workload[]): WorkloadTotals {
-    let cost = 0;
-    let wasted = 0;
-    let savings = 0;
-    for (const workload of list) {
-        cost += workload.cost.total;
-        wasted += workload.cost.wasted;
-        savings += workload.cost.potentialSavings;
-    }
-    return { cost_30d: round(cost), wasted_30d: round(wasted), potential_savings_30d: round(savings) };
+    return {
+        cost_30d: round(sumOf(list, 'total_cost')),
+        wasted_30d: round(sumOf(list, 'wasted_cost')),
+        potential_savings_30d: round(sumOf(list, 'potential_savings')),
+    };
+}
+
+/**
+ * How many workloads of `list` lack each money figure, keyed as rows and totals name it.
+ * `undefined` when every figure is present, so complete data adds nothing to a result.
+ */
+function missingFigures(list: readonly Workload[]): JsonObject | undefined {
+    const lacking = (metric: MoneyMetric): number | undefined => list.filter((workload) => metricOf(workload, metric) === null).length || undefined;
+    const missing = {
+        cost_30d: lacking('total_cost'),
+        wasted_30d: lacking('wasted_cost'),
+        potential_savings_30d: lacking('potential_savings'),
+        cost_increase_30d: lacking('cost_increase'),
+    };
+    return Object.values(missing).some((count) => count !== undefined) ? missing : undefined;
 }
 
 /** `namespace`, `type`, `automation`, `indicator`, or `label:<key>`. Anything else fails with kind `usage`. */
@@ -458,8 +487,9 @@ export function groupWorkloads(
             at_risk: workloads.filter((workload) => hasIssue(workload, 'risk', 1)).length,
             wasteful: workloads.filter((workload) => hasIssue(workload, 'waste', 1)).length,
             totals: totalWorkloads(workloads),
+            missing: missingFigures(workloads),
         },
-        costIncrease: workloads.reduce((sum, workload) => sum + workload.cost.costIncrease, 0),
+        costIncrease: sumOf(workloads, 'cost_increase'),
     }));
     type Ranked = (typeof groups)[number];
     const value = (entry: Ranked): number => {
@@ -506,7 +536,7 @@ export function summaryRow(workload: Workload): JsonObject {
     };
 }
 
-function pair(now: number, rec: number): JsonObject {
+function pair(now: number | null, rec: number | null): JsonObject {
     return { now: round(now, 3), rec: round(rec, 3) };
 }
 
@@ -544,7 +574,7 @@ function indicatorText(indicator: Indicator): string {
 
 /** Everything, for `ps_get_workload`: containers with usage percentiles, both cost windows, labels. */
 export function workloadDetail(workload: Workload): JsonObject {
-    const percentiles = (value: { p90: number; p95: number; p100: number }): JsonObject => ({
+    const percentiles = (value: Container['usage']['cpuCores']): JsonObject => ({
         p90: round(value.p90, 3),
         p95: round(value.p95, 3),
         p100: round(value.p100, 3),
@@ -617,7 +647,7 @@ const listWorkloads = listTool({
     name: 'ps_list_workloads',
     title: 'List workloads',
     description:
-        `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical. ${LABEL_KEY_FORMS}`,
+        `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         ...filterArgs,
@@ -641,6 +671,7 @@ const listWorkloads = listTool({
                 sort: sortLabel(args.sort_by, args.order),
                 ...snapshotHead(snapshot),
                 totals: totalWorkloads(matched),
+                missing: missingFigures(matched),
             },
             key: 'workloads',
             fetched: { value: paginate(ranked, page), fetchedAtMs: fetched.fetchedAtMs },
@@ -653,7 +684,7 @@ const summarizeWorkloads = listTool({
     name: 'ps_summarize_workloads',
     title: 'Summarize workloads',
     description:
-        `Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. ${LABEL_KEY_FORMS}`,
+        `Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         group_by: z
@@ -681,6 +712,7 @@ const summarizeWorkloads = listTool({
                 ...snapshotHead(snapshot),
                 matched_workloads: matched.length,
                 totals: totalWorkloads(matched),
+                missing: missingFigures(matched),
             },
             key: 'groups',
             fetched: { value: paginate(groups, page), fetchedAtMs: fetched.fetchedAtMs },

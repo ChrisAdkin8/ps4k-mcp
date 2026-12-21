@@ -6,7 +6,7 @@
 import * as z from 'zod/v4';
 
 import { type JsonObject, type JsonValue, round } from '../json.js';
-import { bodyOf, CAMEL_QUERY, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
+import { bodyOf, CAMEL_QUERY, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { clusterArg, resolveCluster } from './clusters.js';
 
@@ -40,14 +40,14 @@ const amount = money.nullish().catch(null);
 const statsSchema = (unit: 'Cores' | 'MiB') =>
     z
         .looseObject({
-            requested: z.looseObject({ [`avg${unit}`]: z.number().catch(0), [`p95${unit}`]: z.number().catch(0) }).catch({}),
-            used: z.looseObject({ [`avg${unit}`]: z.number().catch(0), [`p95${unit}`]: z.number().catch(0) }).catch({}),
+            requested: z.looseObject({ [`avg${unit}`]: measurement, [`p95${unit}`]: measurement }).catch({}),
+            used: z.looseObject({ [`avg${unit}`]: measurement, [`p95${unit}`]: measurement }).catch({}),
         })
         .catch({ requested: {}, used: {} });
 
 const recommendedTypeSchema = z.looseObject({
     instanceType: z.string().catch(''),
-    nodeCount: z.number().catch(0),
+    nodeCount: measurement,
     hourlyCost: amount,
     estimatedSavings: amount,
     estimatedSavingsPct: z.number().nullish().catch(null),
@@ -60,7 +60,7 @@ const recommendedTypeSchema = z.looseObject({
 const nodeGroupSchema = z.looseObject({
     id: z.string(),
     autoscalerType: z.string().catch('unknown'),
-    nodes: z.looseObject({ min: z.number().catch(0), max: z.number().catch(0), avg: z.number().catch(0) }).nullish().catch(null),
+    nodes: z.looseObject({ min: measurement, max: measurement, avg: measurement }).nullish().catch(null),
     cost: z
         .looseObject({ hourly: amount, timeframe: amount, idle: z.looseObject({ total: amount }).nullish().catch(null) })
         .nullish()
@@ -111,9 +111,9 @@ export const endpoints = {
  */
 export function nodeGroupRow(group: NodeGroup): JsonObject {
     const { recommendations: rec } = group;
-    const usage = (stats: { requested: Record<string, number>; used: Record<string, number> }, key: string): JsonObject => ({
-        requested: round(stats.requested[key] ?? 0, 3),
-        used: round(stats.used[key] ?? 0, 3),
+    const usage = (stats: { requested: Record<string, number | null>; used: Record<string, number | null> }, key: string): JsonObject => ({
+        requested: round(stats.requested[key] ?? null, 3),
+        used: round(stats.used[key] ?? null, 3),
     });
     return {
         id: group.id,
