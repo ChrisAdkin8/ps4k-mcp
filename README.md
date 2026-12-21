@@ -75,6 +75,8 @@ docker run --rm -p 3000:3000 \
 
 The MCP endpoint is `POST /mcp`. `GET /healthz` answers `200` without authentication.
 
+The server speaks plain HTTP. Terminate TLS in a proxy or a load balancer in front of it, so that the bearer token and the results do not cross the network in clear text.
+
 Connect Claude Code to it:
 
 ```sh
@@ -82,7 +84,9 @@ claude mcp add --transport http perfectscale https://ps4k.example.internal/mcp \
   --header "Authorization: Bearer <PS4K_MCP_HTTP_TOKEN>"
 ```
 
-The image binds to `0.0.0.0`. On any address other than loopback the server refuses to start without `PS4K_MCP_HTTP_TOKEN`. One exception exists. Some platforms, such as Cloud Run with IAM, authenticate callers in a proxy and use the `Authorization` header for their own token. There, set `PS4K_MCP_HTTP_BEHIND_PROXY=true` instead of a token. The server then checks no token and logs a warning at startup.
+The image binds to `0.0.0.0`. On any address other than loopback the server refuses to start without `PS4K_MCP_HTTP_TOKEN`. The token must be at least 16 visible ASCII characters with no space and no comma, which the `openssl` command above satisfies. One exception exists. Some platforms, such as Cloud Run with IAM, authenticate callers in a proxy and use the `Authorization` header for their own token. There, set `PS4K_MCP_HTTP_BEHIND_PROXY=true` instead of a token. The server then checks no token and logs a warning at startup. It refuses to start with both a token and that flag, because it could never check the token.
+
+When `PS4K_MCP_HTTP_PORT` is unset, the server listens on `PORT` if the platform sets it, as Cloud Run does.
 
 All HTTP callers share one PerfectScale token, one rate budget and one cache. The delete switch applies to every caller.
 
@@ -93,15 +97,16 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 | --- | --- | --- | --- |
 | `PERFECTSCALE_CLIENT_ID` | both | required | API token ID. |
 | `PERFECTSCALE_CLIENT_SECRET` | both | required | API token secret. Never logged or returned. |
-| `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. |
+| `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password. |
 | `PS4K_MCP_ALLOW_DELETE` | both | `false` | `true` registers `ps_delete_cluster`. The token then needs a role above Read Only. |
 | `PS4K_MCP_CACHE_TTL_SECONDS` | both | `300` | How long a fetched result is reused. |
 | `PS4K_MCP_MAX_WAIT_SECONDS` | both | `30` | Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time. |
 | `PS4K_MCP_MAX_RESULT_CHARS` | both | `24000` | Size budget of one tool result. |
 | `PS4K_MCP_HTTP_HOST` | http | `127.0.0.1` | Bind address in `http` mode. |
 | `PS4K_MCP_HTTP_PORT` | http | `3000` | Port in `http` mode. |
-| `PS4K_MCP_HTTP_TOKEN` | http | none | Bearer token MCP clients must send. Required on a non-loopback host unless `PS4K_MCP_HTTP_BEHIND_PROXY=true`. |
-| `PS4K_MCP_HTTP_BEHIND_PROXY` | http | `false` | `true` lets a non-loopback host start without a token, for platforms whose proxy authenticates callers and owns the `Authorization` header (for example Cloud Run with IAM). |
+| `PORT` | http | none | Port in `http` mode when `PS4K_MCP_HTTP_PORT` is unset. Cloud Run sets it. |
+| `PS4K_MCP_HTTP_TOKEN` | http | none | Bearer token MCP clients must send. At least 16 visible ASCII characters, with no space and no comma. Required on a non-loopback host unless `PS4K_MCP_HTTP_BEHIND_PROXY=true`. |
+| `PS4K_MCP_HTTP_BEHIND_PROXY` | http | `false` | `true` lets a non-loopback host start without a token, for platforms whose proxy authenticates callers and owns the `Authorization` header (for example Cloud Run with IAM). It cannot be combined with `PS4K_MCP_HTTP_TOKEN`. |
 <!-- config-table:end -->
 
 ## Tools

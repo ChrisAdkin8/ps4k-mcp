@@ -51,7 +51,7 @@ export const ENV = {
     PERFECTSCALE_BASE_URL: {
         modes: ['stdio', 'http'],
         default: 'https://api.app.perfectscale.io/public/v1',
-        doc: 'Set for a self-hosted edition.',
+        doc: 'Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password.',
     },
     PS4K_MCP_ALLOW_DELETE: {
         modes: ['stdio', 'http'],
@@ -67,15 +67,16 @@ export const ENV = {
     PS4K_MCP_MAX_RESULT_CHARS: { modes: ['stdio', 'http'], default: '24000', doc: 'Size budget of one tool result.' },
     PS4K_MCP_HTTP_HOST: { modes: ['http'], default: '127.0.0.1', doc: 'Bind address in `http` mode.' },
     PS4K_MCP_HTTP_PORT: { modes: ['http'], default: '3000', doc: 'Port in `http` mode.' },
+    PORT: { modes: ['http'], default: '', doc: 'Port in `http` mode when `PS4K_MCP_HTTP_PORT` is unset. Cloud Run sets it.' },
     PS4K_MCP_HTTP_TOKEN: {
         modes: ['http'],
         default: '',
-        doc: 'Bearer token MCP clients must send. Required on a non-loopback host unless `PS4K_MCP_HTTP_BEHIND_PROXY=true`.',
+        doc: 'Bearer token MCP clients must send. At least 16 visible ASCII characters, with no space and no comma. Required on a non-loopback host unless `PS4K_MCP_HTTP_BEHIND_PROXY=true`.',
     },
     PS4K_MCP_HTTP_BEHIND_PROXY: {
         modes: ['http'],
         default: 'false',
-        doc: '`true` lets a non-loopback host start without a token, for platforms whose proxy authenticates callers and owns the `Authorization` header (for example Cloud Run with IAM).',
+        doc: '`true` lets a non-loopback host start without a token, for platforms whose proxy authenticates callers and owns the `Authorization` header (for example Cloud Run with IAM). It cannot be combined with `PS4K_MCP_HTTP_TOKEN`.',
     },
 } as const satisfies Record<string, EnvVar>;
 
@@ -134,6 +135,9 @@ export type ConfigResult =
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 
+/** The SDK takes the token up to the first space of the `Authorization` header, and a token with a comma never matched either, so both would lock every caller out. */
+const HTTP_TOKEN = /^[\x21-\x2b\x2d-\x7e]{16,}$/;
+
 /** Fixed, not configurable. */
 const REQUEST_TIMEOUT_MS = 60_000;
 const CACHE_ENTRIES = 32;
@@ -143,10 +147,8 @@ const CACHE_ENTRIES = 32;
  */
 export function loadConfig(env: Readonly<Record<string, string | undefined>>, mode: Mode): ConfigResult {
     const problems: string[] = [];
-    const value = (name: EnvName): string => {
-        const raw = env[name]?.trim();
-        return raw === undefined || raw === '' ? (ENV[name].default ?? '') : raw;
-    };
+    const isSet = (name: EnvName): boolean => (env[name]?.trim() ?? '') !== '';
+    const value = (name: EnvName): string => (isSet(name) ? (env[name]?.trim() ?? '') : (ENV[name].default ?? ''));
     const required = (name: EnvName): string => {
         const raw = value(name);
         if (raw === '') problems.push(`${name} is required.`);
@@ -166,14 +168,16 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, mo
 
     const clientId = required('PERFECTSCALE_CLIENT_ID');
     const clientSecret = required('PERFECTSCALE_CLIENT_SECRET');
-    let baseUrl: URL | null = null;
-    try {
-        const parsed = new URL(value('PERFECTSCALE_BASE_URL').replace(/\/+$/, ''));
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') baseUrl = parsed;
-    } catch {
-        baseUrl = null;
+    const baseUrlText = value('PERFECTSCALE_BASE_URL').replace(/\/+$/, '');
+    const baseUrl = URL.canParse(baseUrlText) ? new URL(baseUrlText) : null;
+    const loopbackHttp = baseUrl?.protocol === 'http:' && LOOPBACK_HOSTS.has(baseUrl.hostname.replace(/^\[|\]$/g, ''));
+    if (baseUrl?.protocol !== 'https:' && !loopbackHttp) {
+        problems.push('PERFECTSCALE_BASE_URL must be an https URL. Plain http is accepted only for a loopback host.');
     }
-    if (baseUrl === null) problems.push('PERFECTSCALE_BASE_URL must be an http or https URL.');
+    // The client appends each path to this URL as text, so anything after the path would end up inside every request URL.
+    if (baseUrl !== null && (/[?#]/.test(baseUrlText) || baseUrl.username !== '' || baseUrl.password !== '')) {
+        problems.push('PERFECTSCALE_BASE_URL must not carry a query string, a fragment, or a user name and password.');
+    }
 
     const allowDestructive = flag('PS4K_MCP_ALLOW_DELETE');
     const policy: Policy = {
@@ -187,10 +191,19 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, mo
     let transport: Transport = { kind: 'stdio' };
     if (mode === 'http') {
         const host = value('PS4K_MCP_HTTP_HOST');
-        const port = integer('PS4K_MCP_HTTP_PORT', 65_535);
+        const port = integer(!isSet('PS4K_MCP_HTTP_PORT') && isSet('PORT') ? 'PORT' : 'PS4K_MCP_HTTP_PORT', 65_535);
         const tokenText = value('PS4K_MCP_HTTP_TOKEN');
         const token = tokenText === '' ? null : new Secret(tokenText);
+        if (token !== null && !HTTP_TOKEN.test(tokenText)) {
+            problems.push('PS4K_MCP_HTTP_TOKEN must be at least 16 visible ASCII characters, with no space and no comma.');
+        }
         const behindProxy = flag('PS4K_MCP_HTTP_BEHIND_PROXY');
+        if (token !== null && behindProxy) {
+            problems.push(
+                'PS4K_MCP_HTTP_TOKEN and PS4K_MCP_HTTP_BEHIND_PROXY=true cannot both be set. ' +
+                    'Behind such a proxy the Authorization header carries the proxy token, so this server could never check its own. Set one of the two.',
+            );
+        }
         if (LOOPBACK_HOSTS.has(host)) {
             transport = { kind: 'http', exposure: { kind: 'loopback', host, port, token } };
         } else if (token !== null) {
