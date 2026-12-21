@@ -93,10 +93,7 @@ export const endpoints = {
     }),
 };
 
-/**
- * Operations the server deliberately does not expose, each with its reason. The coverage test
- * accepts an operation that is either an endpoint or listed here, and nothing else.
- */
+/** The coverage test accepts an operation that is either an endpoint or listed here, and nothing else. */
 export const notExposed = {
     'GET /clusters/{clusterUid}/unevictable-report':
         'Same pods as unevictable-pods with fewer filter keys (no reasonCode). ps_list_unevictable_pods reads unevictable-pods and projects compact rows.',

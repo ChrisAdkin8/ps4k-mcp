@@ -19,6 +19,8 @@ import * as workloads from './workloads.js';
 interface Domain {
     readonly tools: readonly Tool[];
     readonly endpoints: Readonly<Record<string, AnyEndpoint>>;
+    /** Operations of this part of the API the server deliberately does not expose, each with its reason. */
+    readonly notExposed?: Readonly<Record<string, string>>;
 }
 
 /** Order is the order of `tools/list` and of the README table. */
@@ -29,7 +31,7 @@ export const allTools: readonly Tool[] = domains.flatMap((domain) => domain.tool
 export const allEndpoints: readonly AnyEndpoint[] = domains.flatMap((domain) => Object.values(domain.endpoints));
 
 /** Operation key to the reason it has no endpoint. */
-export const notExposed: Readonly<Record<string, string>> = { ...unevictable.notExposed };
+export const notExposed: Readonly<Record<string, string>> = Object.fromEntries(domains.flatMap((domain) => Object.entries(domain.notExposed ?? {})));
 
 /**
  * The tools this process registers. The single place the destructive gate is applied:
