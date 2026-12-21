@@ -191,7 +191,7 @@ test('a 429 from upstream is honoured: a short Retry-After is waited out once, a
     assert.equal(fake.count('GET /alerts/summary'), 2);
 
     fake.failNext('GET /clusters/{cluster_uid}', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '120' } });
-    assert.deepEqual(await failureOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} })), { kind: 'rate_limited', retryInSeconds: 120 });
+    assert.deepEqual(await failureOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} })), { kind: 'throttled', retryInSeconds: 120 });
     assert.equal(fake.count('GET /clusters/{cluster_uid}'), 1);
 });
 
@@ -221,7 +221,7 @@ test('one call waits at most the configured time in total, across the window wai
     for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
     clock.advance(31_000);
     fake.failNext('GET /alerts/summary', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '29' } });
-    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'rate_limited', retryInSeconds: 29 });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'throttled', retryInSeconds: 29 });
     assert.deepEqual(clock.sleeps, [29_250]);
     assert.equal(fake.count('GET /alerts/summary'), 1);
 });
@@ -250,7 +250,7 @@ test('a 429 without Retry-After or rate headers closes the budget for 60 seconds
     const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
     await ps.read(summary, {});
     await distinct('a');
-    assert.deepEqual(await failureOf(distinct('b')), { kind: 'rate_limited', retryInSeconds: 60 });
+    assert.deepEqual(await failureOf(distinct('b')), { kind: 'throttled', retryInSeconds: 60 });
     assert.equal(fake.requests.length, 4);
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
 
@@ -287,7 +287,7 @@ test('a gateway with its own window and no rate headers refuses a burst across i
     clock.advance(6_000);
     const outcomes: string[] = [];
     for (let i = 0; i < 5; i++) outcomes.push(await outcomeOf(distinct(`second-${i}`)));
-    assert.deepEqual(outcomes, ['ok', 'ok', 'rate_limited', 'rate_limited', 'rate_limited']);
+    assert.deepEqual(outcomes, ['ok', 'ok', 'throttled', 'rate_limited', 'rate_limited']);
     assert.equal(fake.requests.length, 13, 'ten in the first client window, then two accepted and one refused by the gateway');
 });
 

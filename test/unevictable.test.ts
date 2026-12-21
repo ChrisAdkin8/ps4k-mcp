@@ -108,7 +108,7 @@ test('a snapshot that failed processing (422) is not blamed on the arguments, an
 
     h.fake.failNext(PODS, { status: 422, body: { ...problem, retryable: true } });
     const retryable = await h.call('ps_list_unevictable_pods', { cluster: PROD });
-    assert.equal(retryable.text, `${head} PerfectScale marks this as retryable, so the same call may succeed later. Each retry costs one API request.`);
+    assert.equal(retryable.text, `${head} PerfectScale marks this as retryable, so the same call may succeed later. A retry costs an API request.`);
 
     h.fake.failNext(POD, { status: 422, body: { message: 'processing failed' } });
     const plain = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });

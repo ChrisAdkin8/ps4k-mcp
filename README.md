@@ -144,7 +144,7 @@ Four conventions hold for every tool:
 
 ### Rate limit and cache
 
-PerfectScale allows 10 requests per minute for the whole token. The server caches every response for `PS4K_MCP_CACHE_TTL_SECONDS`, and identical calls made at the same time share one request. Listing, summarizing and opening workloads of one cluster costs one workloads request. When the budget is spent, a call waits for the next window if it opens within `PS4K_MCP_MAX_WAIT_SECONDS`. Otherwise the call fails at once, sends nothing, and says how many seconds to wait. One tool call waits at most that long in total, however many requests it makes. After PerfectScale answers `429`, the server sends nothing until the time that answer names, or for 60 seconds when it names none.
+PerfectScale allows 10 requests per minute for the whole token. The server caches every response for `PS4K_MCP_CACHE_TTL_SECONDS`, and identical calls made at the same time share one request. Listing, summarizing and opening workloads of one cluster costs one workloads request. When the budget is spent, a call waits for the next window if it opens within `PS4K_MCP_MAX_WAIT_SECONDS`. Otherwise the call fails at once without sending that request, and says how many seconds to wait. One tool call waits at most that long in total, however many requests it makes. After PerfectScale answers `429`, the server sends nothing until the time that answer names, or for 60 seconds when it names none.
 
 ### Deleting a cluster
 

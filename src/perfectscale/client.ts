@@ -67,6 +67,19 @@ export interface PsWriter extends PsReader {
     write<E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>): Promise<OutputOf<E>>;
 }
 
+/** The client as one tool call uses it. */
+export interface PsCall extends PsWriter {
+    /** Requests this call has put on the wire so far, auth included. A request that another call started and this one only waited for is not counted. */
+    requestsSent(): number;
+}
+
+/** What one tool call may still wait, and what it has sent. */
+interface CallState {
+    /** Every wait of the call ends by this time. */
+    readonly waitUntilMs: number;
+    sent: number;
+}
+
 export interface PerfectScaleDeps {
     readonly upstream: Upstream;
     readonly policy: Policy;
@@ -156,17 +169,17 @@ export class PerfectScale implements PsWriter {
      * a 429, has to end within `maxWaitMs` of now. The call therefore waits at most that long in
      * total, however many requests it makes.
      */
-    forCall(): PsWriter {
-        const waitUntilMs = this.#deps.clock.now() + this.#deps.policy.maxWaitMs;
+    forCall(): PsCall {
+        const call: CallState = { waitUntilMs: this.#deps.clock.now() + this.#deps.policy.maxWaitMs, sent: 0 };
         return {
             read: <E extends AnyReadEndpoint>(endpoint: E, input: InputOf<E>) =>
-                this.#cached(endpoint, input as Input, waitUntilMs) as Promise<Fetched<OutputOf<E>>>,
-            readPage: <E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest) =>
-                this.#readPage(endpoint, input, page, waitUntilMs),
+                this.#cached(endpoint, input as Input, call) as Promise<Fetched<OutputOf<E>>>,
+            readPage: <E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest) => this.#readPage(endpoint, input, page, call),
             write: async <E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>) => {
-                const response = await this.#send(this.#outbound(endpoint, input as Input), waitUntilMs);
+                const response = await this.#send(this.#outbound(endpoint, input as Input), call);
                 return this.#parse(endpoint, response) as OutputOf<E>;
             },
+            requestsSent: () => call.sent,
         };
     }
 
@@ -175,14 +188,14 @@ export class PerfectScale implements PsWriter {
         return viewBudget(this.#budget, this.#deps.clock.now());
     }
 
-    async #readPage<E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest, waitUntilMs: number): Promise<Fetched<PageOf<E>>> {
+    async #readPage<E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest, call: CallState): Promise<Fetched<PageOf<E>>> {
         const { paging } = endpoint;
         const size = Math.min(page.limit, endpoint.maxPageSize);
         const placed = { [paging.size]: size, [paging.token]: page.at.token ?? undefined };
         const base = input as Input;
         const withPaging: Input =
             paging.carrier === 'query' ? { ...base, query: { ...base.query, ...placed } } : { ...base, body: { ...base.body, ...placed } };
-        const fetched = (await this.#cached(endpoint, withPaging, waitUntilMs)) as Fetched<UpstreamPage<ItemOf<E>, ExtraOf<E>>>;
+        const fetched = (await this.#cached(endpoint, withPaging, call)) as Fetched<UpstreamPage<ItemOf<E>, ExtraOf<E>>>;
         const upstream = fetched.value;
         const value: PageOf<E> = {
             items: upstream.items.slice(page.at.offset),
@@ -194,7 +207,7 @@ export class PerfectScale implements PsWriter {
         return { value, fetchedAtMs: fetched.fetchedAtMs };
     }
 
-    #cached(endpoint: AnyReadEndpoint | AnyPagedEndpoint, input: Input, waitUntilMs: number): Promise<Fetched<unknown>> {
+    #cached(endpoint: AnyReadEndpoint | AnyPagedEndpoint, input: Input, call: CallState): Promise<Fetched<unknown>> {
         const outbound = this.#outbound(endpoint, input);
         const key = `${outbound.method} ${outbound.url.href}#${outbound.body ?? ''}`;
         const now = this.#deps.clock.now();
@@ -206,7 +219,7 @@ export class PerfectScale implements PsWriter {
         }
 
         // Stored before it settles, so identical concurrent calls share one request.
-        const promise = this.#send(outbound, waitUntilMs).then((response) => {
+        const promise = this.#send(outbound, call).then((response) => {
             if (response.status !== 200 && this.#cache.get(key)?.promise === promise) this.#cache.delete(key);
             return { value: this.#parse(endpoint, response), fetchedAtMs: this.#deps.clock.now() };
         });
@@ -245,20 +258,20 @@ export class PerfectScale implements PsWriter {
         return { operation: operationOf(endpoint), method: endpoint.method, url, body, effect: endpoint.effect };
     }
 
-    /** The only place a data request leaves the process. Waits of the call end by `waitUntilMs`. */
-    async #send(outbound: Outbound, waitUntilMs: number): Promise<UpstreamResponse> {
+    /** The only place a data request leaves the process. */
+    async #send(outbound: Outbound, call: CallState): Promise<UpstreamResponse> {
         let refreshed = false;
         let retriedAfter429 = false;
         for (;;) {
-            const token = await this.#currentToken(waitUntilMs);
-            const response = await this.#exchange(outbound, { authorization: `Bearer ${token.reveal()}` }, waitUntilMs);
+            const token = await this.#currentToken(call);
+            const response = await this.#exchange(outbound, { authorization: `Bearer ${token.reveal()}` }, call);
             if (response.status >= 200 && response.status < 300) return response;
             if (response.status === 401 && !refreshed) {
                 refreshed = true;
                 if (this.#token.kind === 'ready' && this.#token.token === token) this.#token = { kind: 'none' };
                 continue;
             }
-            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(waitUntilMs)) {
+            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(call.waitUntilMs)) {
                 retriedAfter429 = true;
                 continue;
             }
@@ -277,12 +290,12 @@ export class PerfectScale implements PsWriter {
      * Admit one request against the budget, then send it.
      * Admission is decided and reserved synchronously, so concurrent calls cannot both take the last slot.
      */
-    async #exchange(outbound: Outbound, headers: Readonly<Record<string, string>>, waitUntilMs: number): Promise<UpstreamResponse> {
+    async #exchange(outbound: Outbound, headers: Readonly<Record<string, string>>, call: CallState): Promise<UpstreamResponse> {
         const { clock, log } = this.#deps;
         let window: number;
         for (;;) {
             const now = clock.now();
-            const admission = admit(this.#budget, now, Math.max(0, waitUntilMs - now));
+            const admission = admit(this.#budget, now, Math.max(0, call.waitUntilMs - now));
             if (admission.kind === 'send') {
                 this.#budget = admission.budget;
                 window = admission.budget.window;
@@ -292,6 +305,7 @@ export class PerfectScale implements PsWriter {
             log('info', 'rate_wait', { operation: outbound.operation, ms: admission.ms });
             await clock.sleep(admission.ms);
         }
+        call.sent += 1;
         try {
             return await this.#transmit(outbound, headers, window);
         } finally {
@@ -340,12 +354,12 @@ export class PerfectScale implements PsWriter {
         return { status: response.status, body };
     }
 
-    /** Single flight: a burst of tool calls costs one auth request. The call that starts it lends it `waitUntilMs`. */
-    #currentToken(waitUntilMs: number): Promise<Secret> {
+    /** Single flight: a burst of tool calls costs one auth request. It runs on the account of the call that starts it. */
+    #currentToken(call: CallState): Promise<Secret> {
         const state = this.#token;
         if (state.kind === 'ready' && this.#deps.clock.now() < state.expiresAtMs - TOKEN_MARGIN_MS) return Promise.resolve(state.token);
         if (state.kind === 'pending') return state.promise;
-        const promise = this.#authenticate(waitUntilMs).then(
+        const promise = this.#authenticate(call).then(
             (issued) => {
                 this.#token = { kind: 'ready', ...issued };
                 return issued.token;
@@ -359,7 +373,7 @@ export class PerfectScale implements PsWriter {
         return promise;
     }
 
-    async #authenticate(waitUntilMs: number): Promise<{ token: Secret; expiresAtMs: number }> {
+    async #authenticate(call: CallState): Promise<{ token: Secret; expiresAtMs: number }> {
         const { upstream } = this.#deps;
         const outbound: Outbound = {
             operation: AUTH_OPERATION,
@@ -370,7 +384,7 @@ export class PerfectScale implements PsWriter {
         };
         let retriedAfter429 = false;
         for (;;) {
-            const response = await this.#exchange(outbound, {}, waitUntilMs);
+            const response = await this.#exchange(outbound, {}, call);
             if (response.status === 200) {
                 let parsed: z.output<typeof tokenSchema>;
                 try {
@@ -386,11 +400,11 @@ export class PerfectScale implements PsWriter {
             // The body of a refused auth call is discarded unread: it may echo what was sent.
             if (response.status === 400 || response.status === 401) fail({ kind: 'credentials_rejected' });
             if (response.status === 403) fail({ kind: 'forbidden', effect: 'read' });
-            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(waitUntilMs)) {
+            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(call.waitUntilMs)) {
                 retriedAfter429 = true;
                 continue;
             }
-            if (response.status === 429) fail({ kind: 'rate_limited', retryInSeconds: this.budget().resets_in_s });
+            if (response.status === 429) fail({ kind: 'throttled', retryInSeconds: this.budget().resets_in_s });
             fail({ kind: 'unavailable', status: response.status, retryable: response.status >= 500 });
         }
     }

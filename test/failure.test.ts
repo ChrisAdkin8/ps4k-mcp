@@ -62,7 +62,7 @@ test('status classes map to their kinds', () => {
 
 test('describeFailure tells the model what to do next', () => {
     assert.equal(
-        describeFailure({ kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01 and endDate 2026-12-01 instead.' }, CONTEXT),
+        describeFailure({ kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01 and endDate 2026-12-01 instead.', retryable: false }, CONTEXT),
         'PerfectScale rejected the request (422 partial_month_range): Use startDate 2026-04-01 and endDate 2026-12-01 instead. Call ps_realized_savings_summary again with start_date and end_date set to that range.',
     );
     assert.equal(
@@ -80,6 +80,26 @@ test('describeFailure tells the model what to do next', () => {
     assert.equal(
         describeFailure({ kind: 'unexpected_response', operation: 'GET /clusters', where: '$.data' }, CONTEXT),
         'PerfectScale answered GET /clusters in a shape this server does not understand (at $.data). The server needs an update. Do not retry.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'throttled', retryInSeconds: 60 }, CONTEXT),
+        'PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 60 seconds. Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'rejected', status: 400, code: 'busy', detail: 'Try later', retryable: true }, CONTEXT),
+        'PerfectScale rejected the request (400 busy): Try later. PerfectScale marks this as retryable, so the same call may succeed later. A retry costs an API request.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'rejected', status: 400, code: null, detail: '', retryable: null }, CONTEXT),
+        'PerfectScale rejected the request (400). Correct the arguments and call ps_realized_savings_summary again.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'not_processed', what: 'unevictable-pods snapshot', code: null, detail: '', retryable: false }, CONTEXT),
+        'PerfectScale could not process the unevictable-pods snapshot (422). The arguments are not the cause, and retrying the same call is unlikely to help.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'unavailable', status: null, retryable: false }, CONTEXT),
+        'The call to PerfectScale failed or timed out, or this server failed while handling it. Retrying the same call is unlikely to help.',
     );
     assert.match(describeFailure({ kind: 'credentials_rejected' }, CONTEXT), /PERFECTSCALE_CLIENT_ID and PERFECTSCALE_CLIENT_SECRET/);
     assert.match(describeFailure({ kind: 'forbidden', effect: 'write' }, CONTEXT), /Read Only/);

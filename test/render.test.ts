@@ -95,7 +95,7 @@ test('a list over the budget is trimmed and its cursor resumes at the first row 
 test('the last page has no cursor and every result is scrubbed', () => {
     const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ id: 's3cret' }], total: null, at: FIRST, after: null, asOfMs: null };
     assert.equal(textOf(renderOutput(output, ENV)), '{"items":[{"id":"[redacted]"}],"returned":1,"meta":{"api_budget":{"remaining":7,"resets_in_s":52}}}');
-    assert.deepEqual(renderFailure({ kind: 'usage', message: 'bad s3cret' }, { toolName: 'ps_x', cacheTtlSeconds: 300 }, ENV.scrub), {
+    assert.deepEqual(renderFailure({ kind: 'usage', message: 'bad s3cret' }, { toolName: 'ps_x', cacheTtlSeconds: 300, requestsSent: 0 }, ENV.scrub), {
         content: [{ type: 'text', text: 'bad [redacted]' }],
         isError: true,
     });

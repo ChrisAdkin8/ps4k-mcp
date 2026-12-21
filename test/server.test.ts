@@ -258,10 +258,11 @@ test('each error-body dialect and status reaches the model as an instruction', a
     h.fake.failNext(op, { status: 500, body: { code: 'internal_error', retryable: false, title: 'Internal' } });
     assert.equal((await call()).text, 'PerfectScale failed with HTTP 500. Retrying the same call is unlikely to help.');
 
+    h.clock.advance(60_000);
     h.fake.failNext(op, { status: 422, body: { type: 'about:blank', title: 'Unprocessable Entity', status: 422, code: 'report_rebuilding', retryable: true, detail: 'The report is being rebuilt' } });
     assert.equal(
         (await call()).text,
-        'PerfectScale rejected the request (422 report_rebuilding): The report is being rebuilt. PerfectScale marks this as retryable, so the same call may succeed later. Each retry costs one API request.',
+        'PerfectScale rejected the request (422 report_rebuilding): The report is being rebuilt. PerfectScale marks this as retryable, so the same call may succeed later. A retry costs an API request.',
     );
 
     for (const status of [405, 409, 413]) {

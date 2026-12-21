@@ -9,8 +9,8 @@
  */
 import { type CallToolResult, McpServer, type McpServerFactory } from '@modelcontextprotocol/server';
 
-import type { Config } from './config.js';
-import { ToolError } from './failure.js';
+import type { Config, Policy } from './config.js';
+import { describeCache, type FailureContext, ToolError } from './failure.js';
 import { allTools, selectTools } from './domains/index.js';
 import { type Logger, type Redactor, sdkLogger } from './log.js';
 import { decodeCursor, fingerprint } from './paging.js';
@@ -20,14 +20,21 @@ import { annotationsFor, type Tool } from './tooling/tool.js';
 
 export const SERVER_INFO = { name: 'perfectscale', version: '0.1.0' } as const;
 
-/** Sent once per session. States the three conventions and the budget, so tool descriptions do not repeat them. */
-export const INSTRUCTIONS = [
-    'PerfectScale for Kubernetes: cost, waste, resilience and automation data per cluster.',
-    'Start with ps_list_clusters. Every cluster argument takes a cluster name or UID.',
-    'PerfectScale allows 10 API requests per minute for this whole server. Results are cached for a few minutes, so repeating a call or following next_cursor is free. Each result reports the remaining budget under meta.api_budget.',
-    'Prefer filters and sort_by over paging through everything. To continue a list, pass next_cursor as cursor and keep every other argument unchanged.',
-    'Money is USD.',
-].join('\n');
+/**
+ * Sent once per session. States the three conventions and the budget, so tool descriptions do not repeat them.
+ * A repeated call is "normally" free and not always: one of its responses can have left the
+ * cache, and a new access token costs a request. `next_cursor` costs a request when it leads to
+ * the next page of a list that PerfectScale pages.
+ */
+export function instructionsFor(policy: Pick<Policy, 'cacheTtlMs'>): string {
+    return [
+        'PerfectScale for Kubernetes: cost, waste, resilience and automation data per cluster.',
+        'Start with ps_list_clusters. Every cluster argument takes a cluster name or UID.',
+        `PerfectScale allows 10 API requests per minute for this whole server. ${describeCache(policy.cacheTtlMs / 1000)}, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.`,
+        'Prefer filters and sort_by over paging through everything. To continue a list, pass next_cursor as cursor and keep every other argument unchanged.',
+        'Money is USD.',
+    ].join('\n');
+}
 
 export interface AppDeps {
     /** `globalThis.fetch` in production. The fake PerfectScale in tests. */
@@ -57,7 +64,7 @@ export function createApp(config: Config, deps: AppDeps): App {
 
     const factory: McpServerFactory = () => {
         const server = new McpServer(SERVER_INFO, {
-            instructions: INSTRUCTIONS,
+            instructions: instructionsFor(config.policy),
             // The tool list is fixed for the life of the process, so clients need no change stream.
             capabilities: { tools: { listChanged: false } },
             logger: sdkLogger(deps.log),
@@ -95,7 +102,7 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
     const now = (): number => deps.clock.now();
     const started = now();
     const print = fingerprint(tool.name, args);
-    const failureContext = { toolName: tool.name, cacheTtlSeconds: config.policy.cacheTtlMs / 1000 };
+    const failureContext = (): FailureContext => ({ toolName: tool.name, cacheTtlSeconds: config.policy.cacheTtlMs / 1000, requestsSent: ps.requestsSent() });
     try {
         const output =
             tool.kind === 'list'
@@ -111,13 +118,13 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
     } catch (error) {
         if (error instanceof ToolError) {
             deps.log('info', 'tool_call', { tool: tool.name, outcome: error.failure.kind, ms: now() - started });
-            return renderFailure(error.failure, failureContext, deps.redactor.scrub);
+            return renderFailure(error.failure, failureContext(), deps.redactor.scrub);
         }
         // The raw message never reaches the model, because it may quote a URL or an upstream body.
         deps.log('error', 'tool_crashed', {
             tool: tool.name,
             error: error instanceof Error ? `${error.name}: ${error.message}` : 'unknown',
         });
-        return renderFailure({ kind: 'unavailable', status: null, retryable: false }, failureContext, deps.redactor.scrub);
+        return renderFailure({ kind: 'unavailable', status: null, retryable: false }, failureContext(), deps.redactor.scrub);
     }
 }

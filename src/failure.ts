@@ -15,12 +15,19 @@ export type Failure =
     | { readonly kind: 'forbidden'; readonly effect: 'read' | 'write' }
     /** 404 from upstream, or a lookup this server did itself (cluster name, workload id). */
     | { readonly kind: 'not_found'; readonly what: string; readonly hint: string | null }
-    /** 400 or 422. `detail` is upstream's own explanation, for example the range to resend on `partial_month_range`. */
-    | { readonly kind: 'rejected'; readonly status: number; readonly code: string | null; readonly detail: string }
-    /** Budget exhausted and the window is further away than the configured wait. Nothing was sent. */
+    /**
+     * 400 or 422. `detail` is upstream's own explanation, for example the range to resend on
+     * `partial_month_range`. `retryable` is the flag of an RFC 9457 problem body, `null` without one.
+     */
+    | { readonly kind: 'rejected'; readonly status: number; readonly code: string | null; readonly detail: string; readonly retryable: boolean | null }
+    /** This server refused to send: its budget is spent and the window is further away than the call may wait. */
     | { readonly kind: 'rate_limited'; readonly retryInSeconds: number }
+    /** PerfectScale answered 429. A request was sent and refused. */
+    | { readonly kind: 'throttled'; readonly retryInSeconds: number }
     /** 202 on the unevictable endpoints: the snapshot exists and is still being processed. */
     | { readonly kind: 'not_ready'; readonly what: string }
+    /** 422 on the unevictable endpoints: the snapshot exists and its processing failed. Not an argument problem. */
+    | { readonly kind: 'not_processed'; readonly what: string; readonly code: string | null; readonly detail: string; readonly retryable: boolean | null }
     /** 5xx, a network error, a timeout, or a response that broke off after its headers. `status` is `null` when no complete response arrived. */
     | { readonly kind: 'unavailable'; readonly status: number | null; readonly retryable: boolean }
     /** A 2xx body this server could not parse. `where` is a JSON path, never payload content. */
@@ -106,16 +113,34 @@ export function failureFromUpstream(error: UpstreamError, scrub: (text: string) 
     if (status === 401) return { kind: 'credentials_rejected' };
     if (status === 403) return { kind: 'forbidden', effect: error.effect };
     if (status === 404) return { kind: 'not_found', what: body.detail ?? 'The requested resource does not exist', hint: null };
-    if (status === 400 || status === 422) return { kind: 'rejected', status, code: body.code, detail: body.detail ?? '' };
-    if (status === 429) return { kind: 'rate_limited', retryInSeconds: error.retryAfterSeconds ?? 60 };
-    return { kind: 'unavailable', status, retryable: body.retryable ?? true };
+    if (status === 400 || status === 422) return { kind: 'rejected', status, code: body.code, detail: body.detail ?? '', retryable: body.retryable };
+    if (status === 429) return { kind: 'throttled', retryInSeconds: error.retryAfterSeconds ?? 60 };
+    // Without a word from the body, a server error or a request timeout is worth one retry. Any other 4xx will answer the same again.
+    return { kind: 'unavailable', status, retryable: body.retryable ?? (status >= 500 || status === 408) };
 }
 
 export interface FailureContext {
     /** Tool that failed, so the text can say "call <tool> again with ...". */
     readonly toolName: string;
     readonly cacheTtlSeconds: number;
+    /** Requests the failed tool call had put on the wire. "Nothing was sent" is said only when this is 0. */
+    readonly requestsSent: number;
 }
+
+function plural(count: number, unit: string): string {
+    return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * "Responses are cached for up to 5 minutes". It is an upper bound on purpose: a response leaves
+ * the cache earlier when 32 newer ones push it out, and only a 200 is cached at all.
+ */
+export function describeCache(cacheTtlSeconds: number): string {
+    const span = cacheTtlSeconds % 60 === 0 ? plural(cacheTtlSeconds / 60, 'minute') : plural(cacheTtlSeconds, 'second');
+    return `Responses are cached for up to ${span}`;
+}
+
+const RETRYABLE = 'PerfectScale marks this as retryable, so the same call may succeed later. A retry costs an API request.';
 
 function sentence(value: string): string {
     const trimmed = value.trim();
@@ -126,6 +151,7 @@ function sentence(value: string): string {
  * The text of an `isError` result. One sentence on what happened, one on what to do.
  */
 export function describeFailure(failure: Failure, context: FailureContext): string {
+    const stillCached = `${describeCache(context.cacheTtlSeconds)}, so repeating a call made in that time is normally still free.`;
     switch (failure.kind) {
         case 'credentials_rejected':
             return (
@@ -144,17 +170,39 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
             const next =
                 failure.code === 'partial_month_range'
                     ? `Call ${context.toolName} again with start_date and end_date set to that range.`
-                    : `Correct the arguments and call ${context.toolName} again.`;
+                    : failure.retryable === true
+                      ? RETRYABLE
+                      : `Correct the arguments and call ${context.toolName} again.`;
             return `${head} ${next}`;
         }
-        case 'rate_limited':
+        case 'rate_limited': {
+            const sent =
+                context.requestsSent === 0
+                    ? 'Nothing was sent.'
+                    : `This call stopped after ${plural(context.requestsSent, 'request')}, and its next one was not sent.`;
             return (
                 'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). ' +
-                `The next request is possible in ${failure.retryInSeconds} seconds. Nothing was sent. ` +
-                `Results fetched in the last ${Math.round(context.cacheTtlSeconds / 60) || 1} minutes are cached, so repeating an earlier call or following a next_cursor is still free.`
+                `The next request is possible in ${plural(failure.retryInSeconds, 'second')}. ${sent} ${stillCached}`
+            );
+        }
+        case 'throttled':
+            return (
+                'PerfectScale refused a request with HTTP 429, so its rate limit is reached. ' +
+                `The next request is possible in ${plural(failure.retryInSeconds, 'second')}. ${stillCached}`
             );
         case 'not_ready':
             return `PerfectScale is still processing the ${failure.what}. Try again in about a minute. Each retry costs one API request.`;
+        case 'not_processed': {
+            const code = failure.code === null ? '422' : `422 ${failure.code}`;
+            const head = `PerfectScale could not process the ${failure.what} (${code})${failure.detail === '' ? '.' : `: ${sentence(failure.detail)}`}`;
+            const next =
+                failure.retryable === true
+                    ? RETRYABLE
+                    : failure.retryable === false
+                      ? 'The arguments are not the cause, and retrying the same call is unlikely to help.'
+                      : 'The arguments are not the cause. PerfectScale did not say whether a retry can help.';
+            return `${head} ${next}`;
+        }
         case 'unavailable': {
             const what =
                 failure.status === null
