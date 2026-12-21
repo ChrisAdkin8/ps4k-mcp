@@ -404,6 +404,97 @@ test('total or wasted cost missing from every workload is upstream drift, and po
     await h.close();
 });
 
+/** The same workload with `severityLevel` removed from every indicator, at the workload and the container level. */
+function withoutSeverity(row: Record<string, unknown>): Record<string, unknown> {
+    const strip = (list: unknown) => (list as Record<string, unknown>[]).map(({ severityLevel: _dropped, ...rest }) => rest);
+    const containers = (row.containers as Record<string, unknown>[]).map((container) => ({ ...container, indicators: strip(container.indicators) }));
+    return { ...row, indicators: strip(row.indicators), containers };
+}
+
+test('an indicator sent without a severity is listed by name alone, counts only at min_severity 1, ranks last by risk, and is counted under missing', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seedWorkloads(PROD, [
+        workload({ namespace: 'shop', name: 'a', indicators: [['OOM', 'risk', 3]] }),
+        withoutSeverity(
+            workload({
+                namespace: 'shop',
+                name: 'b',
+                indicators: [
+                    ['OOM', 'risk', 3],
+                    ['OverProvisionedCpuRequest', 'waste', 2],
+                ],
+            }),
+        ),
+        { ...workload({ namespace: 'shop', name: 'c', indicators: [['OOM', 'risk', 2]] }), indicators: [{ name: 'OOM', type: 'risk' }] },
+        workload({ namespace: 'shop', name: 'd' }),
+    ]);
+    const list = (args: Record<string, unknown>) => h.call('ps_list_workloads', { cluster: PROD, ...args });
+    const base = { namespace: 'shop', type: 'Deployment', replicas: 2, cost_30d: 100, wasted_30d: 10, potential_savings_30d: 5 };
+    const tail = { automation: 'NotEnabled', policy: 'balanced' };
+
+    const byName = await list({ sort_by: 'name' });
+    assert.deepEqual(byName.json?.workloads, [
+        { id: 'shop-Deployment-a', ...base, name: 'a', risk: ['OOM:3'], ...tail },
+        { id: 'shop-Deployment-b', ...base, name: 'b', risk: ['OOM'], waste: ['OverProvisionedCpuRequest'], ...tail },
+        { id: 'shop-Deployment-c', ...base, name: 'c', risk: ['OOM:2'], ...tail },
+        { id: 'shop-Deployment-d', ...base, name: 'd', ...tail },
+    ]);
+    assert.deepEqual(byName.json?.missing, { indicator_severity: 1 });
+
+    assert.deepEqual(ids(await list({ issue: 'risk', sort_by: 'name' })), ['shop-Deployment-a', 'shop-Deployment-b', 'shop-Deployment-c']);
+    assert.deepEqual(ids(await list({ issue: 'risk', min_severity: 2, sort_by: 'name' })), ['shop-Deployment-a', 'shop-Deployment-c']);
+    assert.deepEqual(ids(await list({ indicator: ['OverProvisionedCpuRequest'] })), ['shop-Deployment-b']);
+    assert.deepEqual(ids(await list({ indicator: ['OverProvisionedCpuRequest'], min_severity: 2 })), []);
+    const strict = await list({ issue: 'risk', min_severity: 2 });
+    assert.equal(strict.json?.missing, undefined);
+
+    assert.deepEqual(ids(await list({ sort_by: 'risk' })), ['shop-Deployment-a', 'shop-Deployment-c', 'shop-Deployment-d', 'shop-Deployment-b']);
+    assert.deepEqual(ids(await list({ sort_by: 'risk', order: 'asc' })), ['shop-Deployment-d', 'shop-Deployment-c', 'shop-Deployment-a', 'shop-Deployment-b']);
+
+    const byIndicator = await h.call('ps_summarize_workloads', { cluster: PROD, group_by: 'indicator', sort_by: 'name' });
+    assert.deepEqual(
+        (byIndicator.json?.groups as { key: string; workloads: number; missing?: unknown }[]).map((group) => [group.key, group.workloads, group.missing]),
+        [
+            ['(none)', 1, undefined],
+            ['OOM', 3, { indicator_severity: 1 }],
+            ['OverProvisionedCpuRequest', 1, { indicator_severity: 1 }],
+        ],
+    );
+    const byNamespace = await h.call('ps_summarize_workloads', { cluster: PROD });
+    assert.deepEqual(byNamespace.json?.groups, [
+        { key: 'shop', workloads: 4, at_risk: 3, wasteful: 1, totals: { cost_30d: 400, wasted_30d: 40, potential_savings_30d: 20 }, missing: { indicator_severity: 1 } },
+    ]);
+
+    const detail = (await h.call('ps_get_workload', { cluster: PROD, workload_id: 'shop-Deployment-b' })).json?.workload as Record<string, unknown>;
+    assert.deepEqual(detail.indicators, ['OOM:risk', 'OverProvisionedCpuRequest:waste']);
+    assert.deepEqual((detail.containers as { indicators: unknown }[])[0]?.indicators, ['OOM:risk', 'OverProvisionedCpuRequest:waste']);
+    await h.close();
+});
+
+test('a severity missing from every indicator of a snapshot is reported as upstream drift', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seedWorkloads(PROD, [
+        withoutSeverity(workload({ namespace: 'shop', name: 'a', indicators: [['OOM', 'risk', 3]] })),
+        withoutSeverity(workload({ namespace: 'shop', name: 'b', indicators: [['OverProvisionedCpuRequest', 'waste', 2]] })),
+        workload({ namespace: 'shop', name: 'c' }),
+    ]);
+    for (const tool of ['ps_list_workloads', 'ps_summarize_workloads']) {
+        const result = await h.call(tool, { cluster: PROD });
+        assert.equal(result.isError, true, `${tool} answered ${result.text.slice(0, 200)}`);
+        assert.equal(
+            result.text,
+            'PerfectScale answered GET /clusters/{cluster_uid}/workloads in a shape this server does not understand (at $.data[*].indicators[*].severityLevel). The server needs an update. Do not retry.',
+        );
+    }
+
+    h.fake.seedWorkloads(DEV, [workload({ namespace: 'shop', name: 'c' })]);
+    const none = await h.call('ps_list_workloads', { cluster: DEV });
+    assert.deepEqual([none.isError, none.json?.total, none.json?.missing], [false, 1, undefined]);
+    await h.close();
+});
+
 test('an empty label value is a group key and a label of its own, not a missing one', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);

@@ -62,6 +62,22 @@ test('ps_list_automation_events resolves cluster names, pages the snake_case bod
     await h.close();
 });
 
+test('an addressed indicator sent without a severity is listed by name alone', async () => {
+    const h = await connect();
+    h.fake.seed(OP, [
+        {
+            ...entry(0),
+            workload_indicators: [
+                { name: 'OverProvisionedCpuRequest', type: 'waste' },
+                { name: 'OOM', type: 'risk', severity: 3 },
+            ],
+        },
+    ]);
+    const result = await h.call('ps_list_automation_events');
+    assert.deepEqual((result.json?.events as { addressed: unknown }[])[0]?.addressed, ['OverProvisionedCpuRequest', 'OOM:3']);
+    await h.close();
+});
+
 test('a cluster the live list does not name is sent as a UID and listed under unresolved_clusters, and a shared name is still refused', async () => {
     const h = await connect();
     h.fake.seedClusters([...CLUSTERS, { id: '3', uid: '11111111-2222-4333-8444-555555555555', name: 'dev' }]);
