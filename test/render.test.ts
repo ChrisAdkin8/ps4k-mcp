@@ -92,6 +92,23 @@ test('a list over the budget is trimmed and its cursor resumes at the first row 
     assert.equal(trimmed.total, 25);
 });
 
+test('a list is cut where the rendered document stops fitting, and a list that fits exactly is not cut', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({ id: `row-${i}`, pad: 'z'.repeat(80) }));
+    const output = { kind: 'list' as const, head: { cluster: { uid: 'c1' } }, key: 'items', rows, total: 25, at: { token: 'p1', offset: 0 }, after: { token: 'p2', offset: 0 }, asOfMs: AS_OF };
+    const render = (maxChars: number): { length: number; returned: unknown } => {
+        const text = textOf(renderOutput(output, { ...ENV, maxChars }));
+        return { length: text.length, returned: (JSON.parse(text) as Record<string, unknown>).returned };
+    };
+    const whole = render(24_000).length;
+    assert.deepEqual(render(whole), { length: whole, returned: 10 });
+
+    const cut = render(whole - 1);
+    assert.equal(cut.returned, 9);
+    assert.ok(cut.length <= whole - 1, `fits (${cut.length})`);
+    assert.equal(render(cut.length).returned, 9);
+    assert.equal(render(cut.length - 1).returned, 8, 'one character less is one row less');
+});
+
 test('the last page has no cursor and every result is scrubbed', () => {
     const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ id: 's3cret' }], total: null, at: FIRST, after: null, asOfMs: null };
     assert.equal(textOf(renderOutput(output, ENV)), '{"items":[{"id":"[redacted]"}],"returned":1,"meta":{"api_budget":{"remaining":7,"resets_in_s":52}}}');
