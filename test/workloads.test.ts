@@ -570,6 +570,34 @@ test('an id listed with expand_ephemeral true opens with expand_ephemeral true, 
     await h.close();
 });
 
+test('a workload over the size budget drops its largest keys, names them, and keeps the keys that identify it', async () => {
+    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 600, requestTimeoutMs: 60_000, cacheEntries: 32 } });
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seedWorkloads(PROD, WORKLOADS);
+    const result = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-checkout-api' });
+    assert.ok(result.text.length <= 600, `fits (${result.text.length})`);
+    assert.deepEqual(result.json, {
+        cluster: CLUSTER,
+        period: '30d',
+        workload: {
+            id: 'payments-Deployment-checkout-api',
+            namespace: 'payments',
+            name: 'checkout-api',
+            type: 'Deployment',
+            replicas: { avg: 6, max: 7 },
+            running_minutes: 43200,
+            policy: 'balanced',
+            automation: 'NotEnabled',
+            muted: false,
+            indicators: ['CpuThrottling:risk:2', 'OverProvisionedMemRequest:waste:3'],
+            labels: { label_app: 'checkout-api', label_team: 'payments' },
+        },
+        omitted: ['workload.containers', 'workload.cost'],
+        meta: META,
+    });
+    await h.close();
+});
+
 test('an unknown workload id suggests similar ids', async () => {
     const h = await seeded();
     const result = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-ledger' });

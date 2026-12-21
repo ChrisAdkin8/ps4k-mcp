@@ -132,3 +132,17 @@ test('ps_get_node_group keeps every null and empty value of the document, so a c
     assert.deepEqual([cluster, period, timeframe], [{ uid: PROD, name: 'prod-us-east-1' }, '30d', 'P30D']);
     await h.close();
 });
+
+test('a node group still over the size budget after labels and node types drops its largest remaining key, names it, and keeps the keys that identify it', async () => {
+    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 2000, requestTimeoutMs: 60_000, cacheEntries: 32 } });
+    h.fake.seedClusters(CLUSTERS);
+    const group = nodeGroup('np-1', 'karpenter');
+    const recommendations = { ...(group.recommendations as object), currentConfig: { spec: { blob: 'c'.repeat(6000) } }, recommendedConfig: { spec: { blob: 'r'.repeat(6000) } } };
+    h.fake.respond('GET /clusters/{clusterUid}/node-groups/{nodeGroupName}', { data: { ...group, recommendations }, meta: { timeframe: 'P30D' } });
+    const result = await h.call('ps_get_node_group', { cluster: PROD, node_group: 'np-1' });
+    assert.ok(result.text.length <= 2000, `fits (${result.text.length})`);
+    assert.deepEqual(result.json?.omitted, ['labels', 'nodeTypes', 'recommendations']);
+    assert.deepEqual([result.json?.cluster, result.json?.period, result.json?.id], [{ uid: PROD, name: 'prod-us-east-1' }, '30d', 'np-1']);
+    assert.deepEqual(result.json?.cost, group.cost);
+    await h.close();
+});

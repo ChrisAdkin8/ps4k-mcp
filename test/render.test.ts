@@ -13,7 +13,7 @@ function textOf(result: ReturnType<typeof renderOutput>): string {
 }
 
 test('a record ends with meta and sheds keys in order until it fits', () => {
-    const output = { kind: 'record' as const, body: { name: 'big', labels: { a: 'x'.repeat(200) }, spec: 'y'.repeat(200), reasons: ['r'] }, shed: ['labels', 'spec'], asOfMs: AS_OF };
+    const output = { kind: 'record' as const, body: { name: 'big', labels: { a: 'x'.repeat(200) }, spec: 'y'.repeat(200), reasons: ['r'] }, shed: ['labels', 'spec'], identity: ['name'], asOfMs: AS_OF };
     assert.equal(
         textOf(renderOutput(output, ENV)),
         JSON.stringify({ ...output.body, meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 52 } } }),
@@ -25,6 +25,52 @@ test('a record ends with meta and sheds keys in order until it fits', () => {
         omitted: ['labels'],
         meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 52 } },
     });
+});
+
+test('a record still over the budget after its shed list drops its largest remaining keys, names them, and keeps the keys that identify it', () => {
+    const meta = { api_budget: { remaining: 7, resets_in_s: 52 } };
+    const body = { cluster: { uid: 'c1' }, id: 'pod-1', small: 'a'.repeat(50), medium: 'b'.repeat(150), large: 'c'.repeat(300), labels: { l: 'd'.repeat(100) } };
+    const output = { kind: 'record' as const, body, shed: ['labels'], identity: ['cluster', 'id'], asOfMs: null };
+    const at = (maxChars: number): { text: string; json: unknown } => {
+        const text = textOf(renderOutput(output, { ...ENV, maxChars }));
+        return { text, json: JSON.parse(text) };
+    };
+    const { cluster, id, small, medium, large } = body;
+
+    const shed = at(700);
+    assert.deepEqual(shed.json, { cluster, id, small, medium, large, omitted: ['labels'], meta });
+    assert.ok(shed.text.length <= 700, `fits (${shed.text.length})`);
+
+    const one = at(400);
+    assert.deepEqual(one.json, { cluster, id, small, medium, omitted: ['labels', 'large'], meta });
+    assert.ok(one.text.length <= 400, `fits (${one.text.length})`);
+
+    const two = at(200);
+    assert.deepEqual(two.json, { cluster, id, small, omitted: ['labels', 'large', 'medium'], meta });
+    assert.ok(two.text.length <= 200, `fits (${two.text.length})`);
+
+    assert.deepEqual(at(10).json, { cluster, id, omitted: ['labels', 'large', 'medium', 'small'], meta }, 'the identifying keys are delivered even when they alone exceed the budget');
+});
+
+test('a dotted identity key keeps its parent and lets the other keys of the parent be dropped one by one', () => {
+    const meta = { api_budget: { remaining: 7, resets_in_s: 52 } };
+    const workload = { id: 'w1', name: 'api', containers: 'x'.repeat(300), labels: 'y'.repeat(100), cost: 'z'.repeat(40) };
+    const output = { kind: 'record' as const, body: { period: '30d', note: 'n'.repeat(60), workload }, shed: [], identity: ['period', 'workload.id', 'workload.name'], asOfMs: null };
+    const at = (maxChars: number): { text: string; json: unknown } => {
+        const text = textOf(renderOutput(output, { ...ENV, maxChars }));
+        return { text, json: JSON.parse(text) };
+    };
+    const { id, name, labels, cost } = workload;
+
+    const one = at(400);
+    assert.deepEqual(one.json, { period: '30d', note: output.body.note, workload: { id, name, labels, cost }, omitted: ['workload.containers'], meta });
+    assert.ok(one.text.length <= 400, `fits (${one.text.length})`);
+
+    const two = at(300);
+    assert.deepEqual(two.json, { period: '30d', note: output.body.note, workload: { id, name, cost }, omitted: ['workload.containers', 'workload.labels'], meta });
+    assert.ok(two.text.length <= 300, `fits (${two.text.length})`);
+
+    assert.deepEqual(at(10).json, { period: '30d', workload: { id, name }, omitted: ['workload.containers', 'workload.labels', 'note', 'workload.cost'], meta });
 });
 
 test('a list over the budget is trimmed and its cursor resumes at the first row not shown', () => {

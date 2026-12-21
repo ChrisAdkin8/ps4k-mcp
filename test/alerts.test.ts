@@ -159,6 +159,26 @@ test('alert rules list compactly and one rule reads in full', async () => {
     await h.close();
 });
 
+test('an alert rule over the size budget drops its largest keys, names them, and keeps its id and name', async () => {
+    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 2000, requestTimeoutMs: 60_000, cacheEntries: 32 } });
+    const rule = {
+        id: RULE_ID,
+        name: 'Prod budget',
+        level: 'cluster',
+        scope: 'cost',
+        targets: Array.from({ length: 200 }, (_, i) => ({ cluster_uid: `c${i}`, namespace: 'n'.repeat(30) })),
+        period: { granularity: 'month' },
+        threshold: { amount: 1000, percentage: null },
+        notifications: {},
+    };
+    h.fake.respond('GET /alerts/rules/{id}', { data: rule });
+    const result = await h.call('ps_get_alert_rule', { rule_id: RULE_ID });
+    assert.ok(result.text.length <= 2000, `fits (${result.text.length})`);
+    const { targets: _dropped, ...kept } = rule;
+    assert.deepEqual([result.json?.rule, result.json?.omitted], [kept, ['rule.targets']]);
+    await h.close();
+});
+
 test('any 8-4-4-4-12 hex rule id reaches PerfectScale, and its 404 is explained', async () => {
     const h = await connect();
     const id = '22222222-2222-2222-2222-222222222222';
