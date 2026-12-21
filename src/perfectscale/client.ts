@@ -136,7 +136,7 @@ interface CacheEntry {
     readonly expiresAtMs: number;
 }
 
-const NO_RATE_HEADERS: RateHeaders = { limit: null, remaining: null, resetAtMs: null, retryAfterMs: null };
+const NO_RATE_HEADERS: RateHeaders = { limit: null, remaining: null, reset: null, retryAfterMs: null };
 
 type TokenState =
     | { readonly kind: 'none' }
@@ -370,7 +370,7 @@ export class PerfectScale implements PsWriter {
             return fail({ kind: 'unavailable', status: null, retryable: true });
         }
         const now = clock.now();
-        const rate = parseRateHeaders((name) => response.headers.get(name), now);
+        const rate = parseRateHeaders((name) => response.headers.get(name), started, now);
         this.#budget = observe(this.#budget, { window, limited: response.status === 429, headers: rate }, now);
         let body: unknown;
         try {

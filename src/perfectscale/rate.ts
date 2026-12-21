@@ -11,10 +11,15 @@
  * The gateway owns the count. This is the client's estimate of it, and it errs on the low side.
  *
  * Windows. A window lasts until `resetAtMs`. Without word from the gateway it is 60 s from its
- * first request. The gateway's windows are not aligned with that, so a reset the gateway names
- * replaces the local one. `window` counts the windows this budget has been through, and every
- * request carries the number it was sent in. An answer speaks for that window only. Once the
- * budget has moved on, the count in a late answer describes a window that is over and is ignored.
+ * first request. The gateway's windows are not aligned with that, so the budget follows the
+ * `Reset` its answers name. An answer whose reset is, at the earliest, more than a second after
+ * `resetAtMs` comes from a later gateway window. The budget moves to that window, takes its
+ * count, and holds the late end of its reset. Any other answer belongs to the window the budget
+ * holds. It can lower the count and never raises it, and it moves `resetAtMs` only into the
+ * range it names, so the time an answer took never moves the reset later. `window` counts the
+ * windows this budget has been through, and every request carries the number it was sent in. An
+ * answer speaks for that window only. Once the budget has moved on, the count in a late answer
+ * describes a window that is over and is ignored.
  *
  * Requests in flight. A request is in flight from its admission until its answer, or its failure,
  * is observed. The gateway may not have counted it yet when it wrote the answer that arrives
@@ -63,11 +68,22 @@ export function admit(budget: Budget, nowMs: number, maxWaitMs: number): Admissi
     return wait <= maxWaitMs ? { kind: 'wait', ms: wait } : { kind: 'reject', retryInSeconds: Math.ceil(wait / 1000) };
 }
 
+/**
+ * When the gateway's window ends, as one answer names it. An epoch `RateLimit-Reset` names an
+ * instant, so both ends are that instant. A countdown names an interval. The gateway counted it
+ * when it handled the request, some time between the request leaving and the answer arriving,
+ * so the interval is as wide as the answer was slow.
+ */
+export interface Reset {
+    readonly earliestMs: number;
+    readonly latestMs: number;
+}
+
 /** The rate headers of one response, already parsed. Any of them may be absent. */
 export interface RateHeaders {
     readonly limit: number | null;
     readonly remaining: number | null;
-    readonly resetAtMs: number | null;
+    readonly reset: Reset | null;
     /** Honoured on a 429 only. */
     readonly retryAfterMs: number | null;
 }
@@ -86,15 +102,21 @@ function lower(a: number | null, b: number | null): number | null {
 /**
  * Read both header families: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on newer
  * endpoints, `X-RateLimit-Limit-Minute` and `X-RateLimit-Remaining-Minute` on older ones, and
- * `Retry-After`. When both families are present the lower number wins.
+ * `Retry-After`. When both families are present the lower number wins. The request left at
+ * `sentAtMs` and its answer arrived at `nowMs`.
  */
-export function parseRateHeaders(get: (name: string) => string | null, nowMs: number): RateHeaders {
+export function parseRateHeaders(get: (name: string) => string | null, sentAtMs: number, nowMs: number): RateHeaders {
     const limit = lower(count(get('RateLimit-Limit')), count(get('X-RateLimit-Limit-Minute')));
     const remaining = lower(count(get('RateLimit-Remaining')), count(get('X-RateLimit-Remaining-Minute')));
 
     // Documented as UTC epoch seconds, but the IETF draft header of the same name carries delta seconds.
-    const reset = count(get('RateLimit-Reset'));
-    const resetAtMs = reset === null ? null : reset < 1e9 ? nowMs + reset * 1000 : reset * 1000;
+    const seconds = count(get('RateLimit-Reset'));
+    const reset =
+        seconds === null
+            ? null
+            : seconds < 1e9
+              ? { earliestMs: sentAtMs + seconds * 1000, latestMs: nowMs + seconds * 1000 }
+              : { earliestMs: seconds * 1000, latestMs: seconds * 1000 };
 
     const retryAfterText = get('Retry-After');
     let retryAfterMs: number | null = null;
@@ -105,7 +127,7 @@ export function parseRateHeaders(get: (name: string) => string | null, nowMs: nu
         const date = Date.parse(retryAfterText);
         if (!Number.isNaN(date)) retryAfterMs = Math.max(0, date - nowMs);
     }
-    return { limit, remaining, resetAtMs, retryAfterMs };
+    return { limit, remaining, reset, retryAfterMs };
 }
 
 /** How one admitted request ended. */
@@ -124,19 +146,22 @@ export interface Arrival {
  */
 export function observe(budget: Budget, arrival: Arrival, nowMs: number): Budget {
     const { headers } = arrival;
+    const { reset } = headers;
     const settled = { ...budget, limit: headers.limit ?? budget.limit, inFlight: Math.max(0, budget.inFlight - 1) };
     if (arrival.limited) {
-        const namedReset = headers.resetAtMs !== null && headers.resetAtMs > nowMs ? headers.resetAtMs : nowMs + WINDOW_MS;
+        const namedReset = reset !== null && reset.latestMs > nowMs ? reset.latestMs : nowMs + WINDOW_MS;
         const reopensAtMs = headers.retryAfterMs === null ? namedReset : nowMs + headers.retryAfterMs;
         return { ...settled, remaining: 0, resetAtMs: reopensAtMs, window: budget.window + 1 };
     }
     if (arrival.window !== budget.window || headers.remaining === null) return settled;
     const available = Math.max(0, headers.remaining - settled.inFlight);
-    if (headers.resetAtMs !== null && headers.resetAtMs > budget.resetAtMs + 1000) {
-        return { ...settled, remaining: available, resetAtMs: headers.resetAtMs, window: budget.window + 1 };
+    // A slow answer names a wide `reset`. Only its early end decides here, so slowness alone never opens a window.
+    if (reset !== null && reset.earliestMs > budget.resetAtMs + 1000) {
+        return { ...settled, remaining: available, resetAtMs: reset.latestMs, window: budget.window + 1 };
     }
+    const resetAtMs = reset === null ? budget.resetAtMs : Math.min(Math.max(budget.resetAtMs, reset.earliestMs), reset.latestMs);
     // An answer written before a later local reservation reports a higher number, so the lower count wins.
-    return { ...settled, remaining: Math.min(budget.remaining, available), resetAtMs: headers.resetAtMs ?? budget.resetAtMs };
+    return { ...settled, remaining: Math.min(budget.remaining, available), resetAtMs };
 }
 
 /** What every tool result reports under `meta.api_budget`. */
