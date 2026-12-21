@@ -231,7 +231,14 @@ export class PerfectScale implements PsWriter {
     }
 
     #outbound(endpoint: AnyEndpoint, input: Input): Outbound {
-        const path = endpoint.path.replace(/\{([^}]+)\}/g, (_match, name: string) => encodeURIComponent(input.path?.[name] ?? ''));
+        const path = endpoint.path.replace(/\{([^}]+)\}/g, (_match, name: string) => {
+            const value = input.path?.[name] ?? '';
+            // Percent-encoding leaves these two as they are, and a URL resolves them as directory steps, which is another operation.
+            if (value === '.' || value === '..') {
+                fail({ kind: 'usage', message: `${JSON.stringify(value)} is not an id PerfectScale can address. Pass an id exactly as a list tool returned it.` });
+            }
+            return encodeURIComponent(value);
+        });
         const url = new URL(this.#deps.upstream.baseUrl.href.replace(/\/+$/, '') + path);
         for (const [name, value] of sortedEntries(input.query)) url.searchParams.set(name, String(value));
         const body = input.body === undefined ? null : JSON.stringify(Object.fromEntries(sortedEntries(input.body)));
