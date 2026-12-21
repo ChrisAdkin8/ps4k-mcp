@@ -12,7 +12,7 @@ test('an RFC 9457 problem keeps its code and detail', () => {
         failureFromUpstream({
             effect: 'read',
             status: 422,
-            retryAfterSeconds: null,
+            retryAfterSeconds: 0,
             body: { type: 'about:blank', title: 'Unprocessable', status: 422, code: 'partial_month_range', retryable: false, detail: 'Use startDate 2026-04-01.' },
         }, asIs),
         { kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01.', retryable: false },
@@ -24,7 +24,7 @@ test('field errors are joined into the detail', () => {
         failureFromUpstream({
             effect: 'read',
             status: 400,
-            retryAfterSeconds: null,
+            retryAfterSeconds: 0,
             body: { message: 'Invalid request', error: { field: 'from', message: 'cannot be in the future' }, errors: [{ field: 'to', message: 'must be UTC' }] },
         }, asIs),
         { kind: 'rejected', status: 400, code: null, detail: 'Invalid request. from: cannot be in the future. to: must be UTC', retryable: null },
@@ -33,7 +33,7 @@ test('field errors are joined into the detail', () => {
 
 test('a plain body with a string error keeps both strings', () => {
     assert.deepEqual(
-        failureFromUpstream({ effect: 'read', status: 400, retryAfterSeconds: null, body: { message: 'Bad request', error: 'invalid sort field' } }, asIs),
+        failureFromUpstream({ effect: 'read', status: 400, retryAfterSeconds: 0, body: { message: 'Bad request', error: 'invalid sort field' } }, asIs),
         { kind: 'rejected', status: 400, code: null, detail: 'Bad request. invalid sort field', retryable: null },
     );
 });
@@ -41,14 +41,14 @@ test('a plain body with a string error keeps both strings', () => {
 test('the detail is scrubbed before it is cut to 600 characters', () => {
     const scrub = (text: string): string => text.replaceAll('hunter2-secret', '[redacted]');
     assert.deepEqual(
-        failureFromUpstream({ effect: 'read', status: 400, retryAfterSeconds: null, body: { message: `${'x'.repeat(590)} hunter2-secret` } }, scrub),
+        failureFromUpstream({ effect: 'read', status: 400, retryAfterSeconds: 0, body: { message: `${'x'.repeat(590)} hunter2-secret` } }, scrub),
         { kind: 'rejected', status: 400, code: null, detail: `${'x'.repeat(590)} [redacted`, retryable: null },
     );
 });
 
 test('status classes map to their kinds', () => {
     const at = (status: number, body: unknown = null, effect: 'read' | 'write' = 'read'): Failure =>
-        failureFromUpstream({ effect, status, body, retryAfterSeconds: status === 429 ? 17 : null }, asIs);
+        failureFromUpstream({ effect, status, body, retryAfterSeconds: 17 }, asIs);
     assert.deepEqual(at(401), { kind: 'credentials_rejected' });
     assert.deepEqual(at(403, null, 'write'), { kind: 'forbidden', effect: 'write' });
     assert.deepEqual(at(404, { message: 'Cluster not found' }), { kind: 'not_found', what: 'Cluster not found', hint: null });

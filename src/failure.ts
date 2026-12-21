@@ -74,7 +74,8 @@ export interface UpstreamError {
     readonly effect: 'read' | 'write';
     readonly status: number;
     readonly body: unknown;
-    readonly retryAfterSeconds: number | null;
+    /** Seconds until the request budget admits a request again. A 429 reports them. */
+    readonly retryAfterSeconds: number;
     /** What the endpoint that answered declares about its statuses. */
     readonly statuses?: StatusMeanings;
 }
@@ -137,7 +138,7 @@ export function failureFromUpstream(error: UpstreamError, scrub: (text: string) 
     if (status === 403) return { kind: 'forbidden', effect: error.effect };
     if (status === 404) return notFound(body, null);
     if (status === 400 || status === 422) return { kind: 'rejected', status, code: body.code, detail: body.detail ?? '', retryable: body.retryable };
-    if (status === 429) return { kind: 'throttled', retryInSeconds: error.retryAfterSeconds ?? 60 };
+    if (status === 429) return { kind: 'throttled', retryInSeconds: error.retryAfterSeconds };
     // Without a word from the body, a server error or a request timeout is worth one retry. Any other 4xx will answer the same again.
     return { kind: 'unavailable', status, retryable: body.retryable ?? (status >= 500 || status === 408) };
 }

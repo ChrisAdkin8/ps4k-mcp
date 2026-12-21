@@ -331,7 +331,7 @@ export class PerfectScale implements PsWriter {
                         status: response.status,
                         // A request without the access token carried the credentials. Its refusal may echo them, so its body is not read.
                         body: outbound.bearer ? response.body : null,
-                        retryAfterSeconds: response.status === 429 ? this.budget().resets_in_s : null,
+                        retryAfterSeconds: this.budget().resets_in_s,
                         statuses: outbound.statuses,
                     },
                     this.#deps.redactor.scrub,
