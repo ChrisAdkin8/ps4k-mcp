@@ -63,7 +63,7 @@ export interface PsReader {
 
 /** What a destructive tool is given. */
 export interface PsWriter extends PsReader {
-    /** Execute a write endpoint. Never cached, never retried after it was sent. Clears the whole read cache on success. */
+    /** Execute a write endpoint. Never cached, never retried after it was sent. Clears the whole read cache once the request was sent, whatever the outcome. */
     write<E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>): Promise<OutputOf<E>>;
 }
 
@@ -103,6 +103,13 @@ interface Outbound {
 interface CacheEntry {
     readonly promise: Promise<Fetched<unknown>>;
     readonly expiresAtMs: number;
+}
+
+/** One answered request: its status, its parsed body, and what a 429 said about waiting. */
+interface Exchanged {
+    readonly status: number;
+    readonly body: unknown;
+    readonly retryAfterMs: number | null;
 }
 
 type TokenState =
@@ -162,9 +169,7 @@ export class PerfectScale implements PsWriter {
 
     async write<E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>): Promise<OutputOf<E>> {
         const response = await this.#send(this.#outbound(endpoint, input as Input));
-        const value = this.#parse(endpoint, response) as OutputOf<E>;
-        this.#cache.clear();
-        return value;
+        return this.#parse(endpoint, response) as OutputOf<E>;
     }
 
     /** Snapshot for `meta.api_budget`. */
@@ -239,13 +244,10 @@ export class PerfectScale implements PsWriter {
     }
 
     /**
-     * Admit one request against the budget, send it, and fold the rate headers back in.
+     * Admit one request against the budget, then send it.
      * Admission is decided and reserved synchronously, so concurrent calls cannot both take the last slot.
      */
-    async #exchange(
-        outbound: Outbound,
-        headers: Readonly<Record<string, string>>,
-    ): Promise<{ status: number; body: unknown; retryAfterMs: number | null }> {
+    async #exchange(outbound: Outbound, headers: Readonly<Record<string, string>>): Promise<Exchanged> {
         const { clock, policy, log } = this.#deps;
         for (;;) {
             const admission = admit(this.#budget, clock.now(), policy.maxWaitMs);
@@ -257,7 +259,17 @@ export class PerfectScale implements PsWriter {
             log('info', 'rate_wait', { operation: outbound.operation, ms: admission.ms });
             await clock.sleep(admission.ms);
         }
+        try {
+            return await this.#transmit(outbound, headers);
+        } finally {
+            // A write that left the process may have taken effect even when its answer is an error or never arrives.
+            if (outbound.effect === 'write') this.#cache.clear();
+        }
+    }
 
+    /** Put one admitted request on the wire, fold its rate headers into the budget, and read its body. */
+    async #transmit(outbound: Outbound, headers: Readonly<Record<string, string>>): Promise<Exchanged> {
+        const { clock, policy, log } = this.#deps;
         const started = clock.now();
         let response: Response;
         try {
@@ -274,7 +286,17 @@ export class PerfectScale implements PsWriter {
         const now = clock.now();
         const rate = parseRateHeaders((name) => response.headers.get(name), now);
         this.#budget = observe(this.#budget, rate, now);
-        const body = await readBody(response);
+        let body: unknown;
+        try {
+            body = await readBody(response);
+        } catch (error) {
+            log('warn', 'upstream_body_failed', {
+                operation: outbound.operation,
+                status: response.status,
+                error: error instanceof Error ? error.name : 'unknown',
+            });
+            return fail({ kind: 'unavailable', status: null, retryable: true });
+        }
         log('info', 'upstream', {
             operation: outbound.operation,
             status: response.status,

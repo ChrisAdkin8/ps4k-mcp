@@ -20,7 +20,7 @@ export type Failure =
     | { readonly kind: 'rate_limited'; readonly retryInSeconds: number }
     /** 202 on the unevictable endpoints: the snapshot exists and is still being processed. */
     | { readonly kind: 'not_ready'; readonly what: string }
-    /** 5xx, network error or timeout. */
+    /** 5xx, a network error, a timeout, or a response that broke off after its headers. `status` is `null` when no complete response arrived. */
     | { readonly kind: 'unavailable'; readonly status: number | null; readonly retryable: boolean }
     /** A 2xx body this server could not parse. `where` is a JSON path, never payload content. */
     | { readonly kind: 'unexpected_response'; readonly operation: string; readonly where: string }
@@ -156,7 +156,7 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
         case 'unavailable': {
             const what =
                 failure.status === null
-                    ? 'PerfectScale did not answer in time, or this server failed while handling the call.'
+                    ? 'The call to PerfectScale failed or timed out, or this server failed while handling it.'
                     : `PerfectScale failed with HTTP ${failure.status}.`;
             const next = failure.retryable
                 ? 'One retry later may succeed, and it costs one API request.'
