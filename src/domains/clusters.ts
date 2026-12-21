@@ -48,13 +48,18 @@ function knownClusters(clusters: readonly Cluster[]): string {
     return shown.length === 0 ? 'PerfectScale lists no clusters for this token.' : `Known clusters: ${shown.join(', ')}.`;
 }
 
+/** A UID matches exactly. Every tool, the delete included, finds a cluster by UID through this. */
+function clusterByUid(clusters: readonly Cluster[], uid: string): Cluster | undefined {
+    return clusters.find((cluster) => cluster.uid === uid);
+}
+
 /**
  * A UID match wins over a name match. UIDs have no documented shape (the docs' example is
  * `stable-us-1-simulator`), so only the list can tell a UID from a name. `null` when the list
  * knows the reference neither as a UID nor as a name.
  */
 function findCluster(clusters: readonly Cluster[], ref: string): ClusterRef | null {
-    const byUid = clusters.find((cluster) => cluster.uid === ref);
+    const byUid = clusterByUid(clusters, ref);
     if (byUid !== undefined) return { uid: byUid.uid, name: byUid.name };
     const exact = clusters.filter((cluster) => cluster.name === ref);
     const matches = exact.length > 0 ? exact : clusters.filter((cluster) => cluster.name.toLowerCase() === ref.toLowerCase());
@@ -176,7 +181,7 @@ const deleteCluster = destructiveTool({
     }),
     async run(args, { ps }) {
         const { value } = await ps.read(endpoints.listClusters, {});
-        const cluster = value.find((candidate) => candidate.uid.toLowerCase() === args.cluster_uid.toLowerCase());
+        const cluster = clusterByUid(value, args.cluster_uid);
         if (cluster === undefined) {
             return fail({
                 kind: 'not_found',
