@@ -27,6 +27,13 @@ export const PERIOD_WORDS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '28d', 
 export type PeriodWord = (typeof PERIOD_WORDS)[number];
 
 /**
+ * The words the workloads endpoint documents for its period, sent as they are. It takes neither
+ * 28d nor 45d. The cluster endpoint documents no values and answers 500 to one it does not
+ * support, so `ps_get_cluster` takes these words too.
+ */
+export const WORKLOAD_PERIODS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '30d'] as const satisfies readonly PeriodWord[];
+
+/**
  * InfraFit wants ISO 8601 durations, so the model never sees `P2W`. `satisfies` fails the build
  * when a word has no duration or the map has a word the list lacks.
  */

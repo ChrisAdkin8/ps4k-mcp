@@ -17,7 +17,7 @@ import type { Fetched, PsReader } from '../perfectscale/client.js';
 import { read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
 import { type ClusterRef, resolveCluster } from './clusters.js';
-import { clusterArg, order, type Order, type PeriodWord } from './shared.js';
+import { clusterArg, order, type Order, WORKLOAD_PERIODS } from './shared.js';
 import {
     type GroupBy,
     groupWorkloads,
@@ -34,9 +34,6 @@ import {
     type WorkloadMetric,
 } from './workloads.reduce.js';
 import { parseSnapshot, type WorkloadSnapshot } from './workloads.wire.js';
-
-/** The workloads endpoint takes the period words themselves, and not 28d or 45d. */
-const PERIODS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '30d'] as const satisfies readonly PeriodWord[];
 
 const INDICATORS = [
     'OOM',
@@ -69,7 +66,7 @@ export const endpoints = {
     listWorkloads: read({
         method: 'GET',
         path: '/clusters/{cluster_uid}/workloads',
-        query: shape<{ period: (typeof PERIODS)[number]; expandEphemeralWorkloads?: true }>(),
+        query: shape<{ period: (typeof WORKLOAD_PERIODS)[number]; expandEphemeralWorkloads?: true }>(),
         parse: parseSnapshot,
     }),
 };
@@ -78,7 +75,7 @@ export const endpoints = {
 
 const scopeArgs = {
     cluster: clusterArg,
-    period: z.enum(PERIODS).default('30d').describe('Window usage, indicators and recommendations are calculated over.'),
+    period: z.enum(WORKLOAD_PERIODS).default('30d').describe('Window usage, indicators and recommendations are calculated over.'),
     expand_ephemeral: z
         .boolean()
         .optional()
@@ -131,7 +128,7 @@ interface LoadedSnapshot {
  */
 async function loadSnapshot(
     ps: PsReader,
-    args: { readonly cluster: string; readonly period: (typeof PERIODS)[number]; readonly expand_ephemeral?: boolean | undefined },
+    args: { readonly cluster: string; readonly period: (typeof WORKLOAD_PERIODS)[number]; readonly expand_ephemeral?: boolean | undefined },
 ): Promise<LoadedSnapshot> {
     const cluster = await resolveCluster(ps, args.cluster);
     const fetched = await ps.read(endpoints.listWorkloads, {

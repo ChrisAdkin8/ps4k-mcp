@@ -8,7 +8,7 @@ import { fail } from '../failure.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, lenientArray, measurement, noBody, read, shape, write } from '../perfectscale/endpoint.js';
 import { destructiveTool, listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
-import { clusterArg } from './shared.js';
+import { clusterArg, WORKLOAD_PERIODS } from './shared.js';
 
 const clusterSchema = z.looseObject({
     uid: z.string(),
@@ -31,7 +31,7 @@ export const endpoints = {
     getCluster: read({
         method: 'GET',
         path: '/clusters/{cluster_uid}',
-        query: shape<{ period?: string }>(),
+        query: shape<{ period?: (typeof WORKLOAD_PERIODS)[number] }>(),
         parse: dataOf(clusterDetailSchema),
     }),
     deleteCluster: write({ method: 'DELETE', path: '/clusters/{cluster_uid}', parse: noBody }),
@@ -136,7 +136,7 @@ const getCluster = readTool({
     description: "One cluster's details and its carbon emission figures.",
     input: z.object({
         cluster: clusterArg,
-        period: z.string().optional().describe('Window for the carbon emission figures, for example 30d.'),
+        period: z.enum(WORKLOAD_PERIODS).optional().describe('Window for the carbon emission figures.'),
     }),
     async run(args, { ps }) {
         const cluster = await resolveCluster(ps, args.cluster);
