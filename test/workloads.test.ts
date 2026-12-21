@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { groupWorkloads, matchWorkloads, parseSnapshot, rankWorkloads, totalWorkloads } from '../src/domains/workloads.js';
+import { groupWorkloads, matchWorkloads, rankWorkloads, totalWorkloads } from '../src/domains/workloads.reduce.js';
+import { parseSnapshot } from '../src/domains/workloads.wire.js';
 import { CLUSTERS, DEV, PROD, workload, WORKLOADS } from './fixtures.js';
 import { connect, type Harness } from './harness.js';
 
