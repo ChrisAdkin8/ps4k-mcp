@@ -181,6 +181,44 @@ test('the breakdown per workload needs cluster and namespace, and names map to t
     await h.close();
 });
 
+test('an argument that has no effect at the group_by level is refused before any request, not ignored', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const cases: [Record<string, unknown>, string][] = [
+        [{ group_by: 'cluster', cluster: 'dev' }, 'cluster applies only with group_by namespace or workload. Drop it, or change group_by. To keep certain clusters, list them in only.'],
+        [{ group_by: 'cluster', namespace: 'payments' }, 'namespace applies only with group_by workload. Drop it, or change group_by.'],
+        [
+            { group_by: 'namespace', cluster: PROD, namespace: 'payments' },
+            'namespace applies only with group_by workload. Drop it, or change group_by. To keep certain namespaces, list them in only.',
+        ],
+        [{ group_by: 'namespace', cluster: PROD, pricing_source: ['doit'] }, 'pricing_source applies only with group_by cluster. Drop it, or change group_by.'],
+        [{ group_by: 'namespace', cluster: PROD, workload_type: ['job'] }, 'workload_type applies only with group_by workload. Drop it, or change group_by.'],
+        [{ group_by: 'workload', cluster: PROD, namespace: 'payments', pricing_source: ['doit'] }, 'pricing_source applies only with group_by cluster. Drop it, or change group_by.'],
+        [{ group_by: 'namespace' }, 'group_by namespace needs cluster.'],
+        [{ group_by: 'workload', namespace: 'payments' }, 'group_by workload needs cluster and namespace.'],
+    ];
+    for (const [args, text] of cases) {
+        const result = await h.call('ps_realized_savings_breakdown', args);
+        assert.equal(result.isError, true, `${JSON.stringify(args)} answered ${result.text.slice(0, 160)}`);
+        assert.equal(result.text, text);
+    }
+    assert.equal(h.fake.requests.length, 0);
+
+    const { tools } = await h.client.listTools();
+    const properties = tools.find((tool) => tool.name === 'ps_realized_savings_breakdown')?.inputSchema.properties as Record<string, { description?: string }>;
+    assert.deepEqual(
+        ['group_by', 'cluster', 'namespace', 'pricing_source', 'workload_type'].map((name) => properties[name]?.description),
+        [
+            'namespace needs cluster. workload needs cluster and namespace.',
+            'Cluster name or UID. Only with group_by namespace or workload.',
+            'Only with group_by workload.',
+            'Only with group_by cluster.',
+            'Only with group_by workload.',
+        ],
+    );
+    await h.close();
+});
+
 test('a cluster the live list no longer names is sent as a UID in the body and listed under unresolved_clusters', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
