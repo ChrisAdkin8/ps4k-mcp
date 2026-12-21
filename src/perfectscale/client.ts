@@ -30,7 +30,6 @@ import {
     read,
     shape,
     type UpstreamPage,
-    type UpstreamResponse,
     WireMismatch,
 } from './endpoint.js';
 import { admit, type Budget, type BudgetView, initialBudget, observe, parseRateHeaders, type RateHeaders, viewBudget } from './rate.js';
@@ -138,6 +137,12 @@ interface CacheEntry {
     readonly expiresAtMs: number;
 }
 
+/** An answer as `#transmit` hands it over. `body` is parsed JSON, or `null` when there was none. */
+interface UpstreamResponse {
+    readonly status: number;
+    readonly body: unknown;
+}
+
 const NO_RATE_HEADERS: RateHeaders = { limit: null, remaining: null, reset: null, retryAfterMs: null };
 
 /** The statuses `fetch` would follow. */
@@ -205,7 +210,7 @@ export class PerfectScale implements PsWriter {
             readPage: <E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest) => this.#readPage(endpoint, input, page, call),
             write: async <E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>) => {
                 const response = await this.#send(this.#outbound(endpoint, input as Input), call);
-                return this.#parse(endpoint, response) as OutputOf<E>;
+                return this.#parse(endpoint, response.body) as OutputOf<E>;
             },
             requestsSent: () => call.sent,
         };
@@ -249,7 +254,7 @@ export class PerfectScale implements PsWriter {
         // Stored before it settles, so identical concurrent calls share one request.
         const promise = this.#send(outbound, call).then((response) => {
             if (response.status !== 200 && this.#cache.get(key)?.promise === promise) this.#cache.delete(key);
-            return { value: this.#parse(endpoint, response), fetchedAtMs: this.#deps.clock.now() };
+            return { value: this.#parse(endpoint, response.body), fetchedAtMs: this.#deps.clock.now() };
         });
         this.#cache.set(key, { promise, expiresAtMs: now + this.#deps.policy.cacheTtlMs });
         promise.catch(() => {
@@ -262,9 +267,9 @@ export class PerfectScale implements PsWriter {
         return promise;
     }
 
-    #parse<Out>(endpoint: Pick<AnyEndpoint, 'method' | 'path'> & { readonly parse: (response: UpstreamResponse) => Out }, response: UpstreamResponse): Out {
+    #parse<Out>(endpoint: Pick<AnyEndpoint, 'method' | 'path'> & { readonly parse: (body: unknown) => Out }, body: unknown): Out {
         try {
-            return endpoint.parse(response);
+            return endpoint.parse(body);
         } catch (error) {
             if (error instanceof WireMismatch) fail({ kind: 'unexpected_response', operation: operationOf(endpoint), where: error.where });
             throw error;
@@ -438,7 +443,7 @@ export class PerfectScale implements PsWriter {
     async #authenticate(call: CallState): Promise<{ token: Secret; expiresAtMs: number }> {
         const { upstream } = this.#deps;
         const outbound = this.#outbound(authEndpoint, { body: { client_id: upstream.clientId, client_secret: upstream.clientSecret.reveal() } });
-        const issued = this.#parse(authEndpoint, await this.#send(outbound, call));
+        const issued = this.#parse(authEndpoint, (await this.#send(outbound, call)).body);
         const token = new Secret(issued.access_token);
         const now = this.#deps.clock.now();
         this.#deps.redactor.add(token);

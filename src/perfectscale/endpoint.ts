@@ -14,12 +14,6 @@ import * as z from 'zod/v4';
 
 import type { StatusMeanings } from '../failure.js';
 
-/** A non-error response as the HTTP layer hands it over. `body` is parsed JSON, or `null` when there was none. */
-export interface UpstreamResponse {
-    readonly status: number;
-    readonly body: unknown;
-}
-
 type ParamNames<Path extends string> = Path extends `${string}{${infer Name}}${infer Rest}` ? Name | ParamNames<Rest> : never;
 
 /** `'/clusters/{clusterUid}/node-groups/{nodeGroupName}'` gives `{ clusterUid: string; nodeGroupName: string }`. The client percent-encodes each value. */
@@ -70,20 +64,20 @@ interface EndpointBase<Path extends string, Query, Body> {
 export interface ReadEndpoint<Path extends string, Query, Body, Out> extends EndpointBase<Path, Query, Body> {
     readonly effect: 'read';
     readonly paging: null;
-    readonly parse: (response: UpstreamResponse) => Out;
+    readonly parse: (body: unknown) => Out;
 }
 
 export interface PagedEndpoint<Path extends string, Query, Body, Item, Extra> extends EndpointBase<Path, Query, Body> {
     readonly effect: 'read';
     readonly paging: PagingDialect;
     readonly maxPageSize: number;
-    readonly parse: (response: UpstreamResponse) => UpstreamPage<Item, Extra>;
+    readonly parse: (body: unknown) => UpstreamPage<Item, Extra>;
 }
 
 export interface WriteEndpoint<Path extends string, Query, Body, Out> extends EndpointBase<Path, Query, Body> {
     readonly effect: 'write';
     readonly paging: null;
-    readonly parse: (response: UpstreamResponse) => Out;
+    readonly parse: (body: unknown) => Out;
 }
 
 export type AnyReadEndpoint = ReadEndpoint<string, unknown, unknown, unknown>;
@@ -99,7 +93,7 @@ export type InputOf<E> =
         ? ([ParamNames<Path>] extends [never] ? unknown : { readonly path: PathParams<Path> }) & Part<'query', Query> & Part<'body', Body>
         : never;
 
-export type OutputOf<E> = E extends { readonly parse: (response: UpstreamResponse) => infer Out } ? Out : never;
+export type OutputOf<E> = E extends { readonly parse: (body: unknown) => infer Out } ? Out : never;
 export type ItemOf<E> = E extends PagedEndpoint<string, unknown, unknown, infer Item, unknown> ? Item : never;
 export type ExtraOf<E> = E extends PagedEndpoint<string, unknown, unknown, unknown, infer Extra> ? Extra : never;
 
@@ -110,7 +104,7 @@ export function read<Path extends string, Out, Query = undefined, Body = undefin
     readonly body?: TypeOf<Body>;
     readonly statuses?: StatusMeanings;
     readonly bearer?: false;
-    readonly parse: (response: UpstreamResponse) => Out;
+    readonly parse: (body: unknown) => Out;
 }): ReadEndpoint<Path, Query, Body, Out> {
     return { ...spec, effect: 'read', paging: null };
 }
@@ -127,7 +121,7 @@ export function paged<Path extends string, Item, Extra, Query = undefined, Body 
     readonly query?: TypeOf<Query>;
     readonly body?: TypeOf<Body>;
     readonly statuses?: StatusMeanings;
-    readonly parse: (response: UpstreamResponse) => UpstreamPage<Item, Extra>;
+    readonly parse: (body: unknown) => UpstreamPage<Item, Extra>;
 }): PagedEndpoint<Path, Query, Body, Item, Extra> {
     return { ...spec, effect: 'read', paging: spec.dialect, maxPageSize: spec.maxPageSize ?? DEFAULT_MAX_PAGE_SIZE };
 }
@@ -138,7 +132,7 @@ export function write<Path extends string, Out, Query = undefined, Body = undefi
     readonly query?: TypeOf<Query>;
     readonly body?: TypeOf<Body>;
     readonly statuses?: StatusMeanings;
-    readonly parse: (response: UpstreamResponse) => Out;
+    readonly parse: (body: unknown) => Out;
 }): WriteEndpoint<Path, Query, Body, Out> {
     return { ...spec, effect: 'write', paging: null };
 }
@@ -149,7 +143,8 @@ export function operationOf(endpoint: Pick<AnyEndpoint, 'method' | 'path'>): str
 }
 
 /*
- * Response parsers. Each validates only what the server reads and fails with kind
+ * Response parsers. Each takes the parsed JSON body of an answer, or `null` when there was none.
+ * Each validates only what the server reads and fails with kind
  * `unexpected_response` (JSON path, no payload) when the body does not fit.
  * Schemas are lenient on purpose: `z.looseObject`, `.nullish()`, `.catch()`. The vendored
  * OpenAPI fragments disagree with each other, so a strict schema would turn a harmless
@@ -226,14 +221,14 @@ export function lenientArray<S extends z.ZodType>(item: S) {
 }
 
 /** `{ data: T }`. */
-export function dataOf<S extends z.ZodType>(schema: S): (response: UpstreamResponse) => z.output<S> {
+export function dataOf<S extends z.ZodType>(schema: S): (body: unknown) => z.output<S> {
     const envelope = z.looseObject({ data: schema });
-    return (response) => parseWire(envelope, response.body).data as z.output<S>;
+    return (body) => parseWire(envelope, body).data as z.output<S>;
 }
 
 /** The body itself is `T`. */
-export function bodyOf<S extends z.ZodType>(schema: S): (response: UpstreamResponse) => z.output<S> {
-    return (response) => parseWire(schema, response.body);
+export function bodyOf<S extends z.ZodType>(schema: S): (body: unknown) => z.output<S> {
+    return (body) => parseWire(schema, body);
 }
 
 const metaSchema = z
@@ -253,15 +248,15 @@ const metaSchema = z
  * `{ data: T[], meta: { pagination: { next, total? }, ...extra } }`.
  * Reads `next` and `total` only, which every paging dialect names the same way.
  */
-export function pageOf<S extends z.ZodType>(item: S): (response: UpstreamResponse) => UpstreamPage<z.output<S>, undefined>;
+export function pageOf<S extends z.ZodType>(item: S): (body: unknown) => UpstreamPage<z.output<S>, undefined>;
 export function pageOf<S extends z.ZodType, X extends z.ZodType>(
     item: S,
     extra: X,
-): (response: UpstreamResponse) => UpstreamPage<z.output<S>, z.output<X>>;
-export function pageOf(item: z.ZodType, extra?: z.ZodType): (response: UpstreamResponse) => UpstreamPage<unknown, unknown> {
+): (body: unknown) => UpstreamPage<z.output<S>, z.output<X>>;
+export function pageOf(item: z.ZodType, extra?: z.ZodType): (body: unknown) => UpstreamPage<unknown, unknown> {
     const envelope = z.looseObject({ data: z.array(item), meta: z.unknown() });
-    return (response) => {
-        const { data, meta } = parseWire(envelope, response.body);
+    return (body) => {
+        const { data, meta } = parseWire(envelope, body);
         const { pagination } = parseWire(metaSchema, meta);
         return {
             items: data,
@@ -273,6 +268,4 @@ export function pageOf(item: z.ZodType, extra?: z.ZodType): (response: UpstreamR
 }
 
 /** For responses without a body. */
-export function noBody(response: UpstreamResponse): void {
-    void response;
-}
+export function noBody(): void {}

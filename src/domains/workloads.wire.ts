@@ -4,7 +4,7 @@
  */
 import * as z from 'zod/v4';
 
-import { lenientArray, measurement, parseWire, type UpstreamResponse, WireMismatch } from '../perfectscale/endpoint.js';
+import { lenientArray, measurement, parseWire, WireMismatch } from '../perfectscale/endpoint.js';
 import { type Indicator, indicatorSchema } from './shared.js';
 
 /** The workloads fragments name an indicator's severity `severityLevel`. */
@@ -160,8 +160,8 @@ const REQUIRED_COSTS = [
 /** Reported when no indicator of a snapshot has a severity, which is the sign that upstream renamed the field. */
 const SEVERITY_PATH = '$.data[*].indicators[*].severityLevel';
 
-export function parseSnapshot(response: UpstreamResponse): WorkloadSnapshot {
-    const { items, dropped } = parseWire(snapshotSchema, response.body).data;
+export function parseSnapshot(body: unknown): WorkloadSnapshot {
+    const { items, dropped } = parseWire(snapshotSchema, body).data;
     const list: Workload[] = [];
     const byId = new Map<string, Workload>();
     let ephemeral: Workload | null = null;

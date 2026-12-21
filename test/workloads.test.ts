@@ -617,7 +617,7 @@ test('the snapshot reads every documented field variant', () => {
         costAnalysis: { pastPeriod: { totalCost: 50, wastedCost: 5, costPerHour: 0.07 }, projected30Days: { costIncrease: 1, potentialSavings: 4 } },
         containers: 'garbage',
     };
-    const snapshot = parseSnapshot({ status: 200, body: { meta: { count: 1 }, data: [variant] } });
+    const snapshot = parseSnapshot({ meta: { count: 1 }, data: [variant] });
     const [parsed] = snapshot.list;
     assert.deepEqual(parsed?.indicators, [{ name: 'OOM', type: 'risk', severity: 3 }]);
     assert.equal(parsed?.muted, true);
@@ -625,17 +625,13 @@ test('the snapshot reads every documented field variant', () => {
     assert.deepEqual(parsed?.cost, { total: 50, wasted: 5, perHour: 0.07, potentialSavings: 4, costIncrease: 1 });
     assert.deepEqual(parsed?.containers, []);
 
-    const byName = parseSnapshot({
-        status: 200,
-        body: { data: [{ ...variant, containers: { 'from-key': { indicators: [] }, keyed: { name: 'own-name', indicators: [] }, junk: 7 } }] },
-    });
+    const byName = parseSnapshot({ data: [{ ...variant, containers: { 'from-key': { indicators: [] }, keyed: { name: 'own-name', indicators: [] }, junk: 7 } }] });
     assert.deepEqual(byName.list[0]?.containers.map((container) => container.name), ['from-key', 'own-name']);
 });
 
 test('the pure reductions rank stably, total and group', () => {
     const { list } = parseSnapshot({
-        status: 200,
-        body: { data: [workload({ namespace: 'a', name: 'b', wasted: 5 }), workload({ namespace: 'a', name: 'a', wasted: 5 }), workload({ namespace: 'b', name: 'c', wasted: 9 })] },
+        data: [workload({ namespace: 'a', name: 'b', wasted: 5 }), workload({ namespace: 'a', name: 'a', wasted: 5 }), workload({ namespace: 'b', name: 'c', wasted: 9 })],
     });
     assert.deepEqual(rankWorkloads(list, 'wasted_cost', undefined).map((w) => w.id), ['b-Deployment-c', 'a-Deployment-a', 'a-Deployment-b']);
     assert.deepEqual(totalWorkloads(matchWorkloads(list, { namespace: ['a'], min_severity: 1 })), { cost_30d: 200, wasted_30d: 10, potential_savings_30d: 10 });
@@ -643,7 +639,7 @@ test('the pure reductions rank stably, total and group', () => {
 });
 
 test('grouping 100,000 workloads into one group takes time in proportion to their number', () => {
-    const [one] = parseSnapshot({ status: 200, body: { data: [workload({ namespace: 'default', name: 'w', cost: 2, wasted: 1, savings: 1 })] } }).list;
+    const [one] = parseSnapshot({ data: [workload({ namespace: 'default', name: 'w', cost: 2, wasted: 1, savings: 1 })] }).list;
     assert.ok(one !== undefined);
     const many = Array.from({ length: 100_000 }, () => one);
     const started = performance.now();
