@@ -23,6 +23,8 @@ interface WorkloadSpec {
     readonly replicas?: number;
     readonly cpu?: readonly [now: number, rec: number];
     readonly mem?: readonly [now: number, rec: number];
+    /** The 2024 spec's form: an object keyed by container name, whose entries carry no `name`. */
+    readonly containersByName?: boolean;
 }
 
 /** One workload in the wire shape of GET /clusters/{cluster_uid}/workloads. */
@@ -31,6 +33,15 @@ export function workload(spec: WorkloadSpec): Record<string, unknown> {
     const [cpuNow, cpuRec] = spec.cpu ?? [0.5, 0.5];
     const [memNow, memRec] = spec.mem ?? [512, 512];
     const indicators = (spec.indicators ?? []).map(([name, kind, severityLevel]) => ({ name, type: kind, severityLevel }));
+    const container = {
+        runningMinutes: 43_200,
+        indicators,
+        resources: {
+            current: { cpuRequestCores: cpuNow, cpuLimitCores: 1, memoryRequestMiB: memNow, memoryLimitMiB: memNow },
+            recommended: { cpuRequestCores: cpuRec, cpuLimitCores: 1, memoryRequestMiB: memRec, memoryLimitMiB: memRec },
+        },
+        usage: { cpuCores: { p90: 0.31, p95: 0.4, p100: 0.9 }, memoryMiB: { p90: 300, p95: 320, p100: 410 } },
+    };
     return {
         id: `${spec.namespace}-${type}-${spec.name}`,
         name: spec.name,
@@ -56,18 +67,7 @@ export function workload(spec: WorkloadSpec): Record<string, unknown> {
         },
         workloadLabels: spec.labels ?? {},
         indicators,
-        containers: [
-            {
-                name: 'app',
-                runningMinutes: 43_200,
-                indicators,
-                resources: {
-                    current: { cpuRequestCores: cpuNow, cpuLimitCores: 1, memoryRequestMiB: memNow, memoryLimitMiB: memNow },
-                    recommended: { cpuRequestCores: cpuRec, cpuLimitCores: 1, memoryRequestMiB: memRec, memoryLimitMiB: memRec },
-                },
-                usage: { cpuCores: { p90: 0.31, p95: 0.4, p100: 0.9 }, memoryMiB: { p90: 300, p95: 320, p100: 410 } },
-            },
-        ],
+        containers: spec.containersByName === true ? { app: container } : [{ name: 'app', ...container }],
     };
 }
 
@@ -86,6 +86,7 @@ export const WORKLOADS = [
         labels: { app: 'checkout-api', team: 'payments' },
         cpu: [0.5, 0.9],
         mem: [4096, 1280],
+        containersByName: true,
     }),
     workload({
         namespace: 'payments',

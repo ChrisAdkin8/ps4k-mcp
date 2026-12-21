@@ -261,6 +261,12 @@ test('the snapshot reads every documented field variant', () => {
     assert.equal(parsed?.muteExpires, '2027-01-01T00:00:00Z');
     assert.deepEqual(parsed?.cost, { total: 50, wasted: 5, perHour: 0.07, potentialSavings: 4, costIncrease: 1 });
     assert.deepEqual(parsed?.containers, []);
+
+    const byName = parseSnapshot({
+        status: 200,
+        body: { data: [{ ...variant, containers: { 'from-key': { indicators: [] }, keyed: { name: 'own-name', indicators: [] }, junk: 7 } }] },
+    });
+    assert.deepEqual(byName.list[0]?.containers.map((container) => container.name), ['from-key', 'own-name']);
 });
 
 test('the pure reductions rank stably, total, and reject an unknown grouping', () => {

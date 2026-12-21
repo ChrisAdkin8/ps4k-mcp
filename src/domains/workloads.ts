@@ -91,6 +91,25 @@ const containerSchema = z.looseObject({
 
 export type Container = z.output<typeof containerSchema>;
 
+/**
+ * The current docs send `containers` as an array. The 2024 spec and its captured example send an
+ * object keyed by container name, so both are read, and a keyed entry without a `name` takes its key.
+ */
+const containersSchema = z
+    .union([
+        z.array(z.unknown()),
+        z
+            .record(z.string(), z.unknown())
+            .transform((byName) =>
+                Object.entries(byName).map(([key, entry]) =>
+                    typeof entry === 'object' && entry !== null && !('name' in entry && typeof entry.name === 'string') ? { ...entry, name: key } : entry,
+                ),
+            ),
+    ])
+    .pipe(lenientArray(containerSchema))
+    .transform(({ items }) => items)
+    .catch([]);
+
 const pastCostSchema = z
     .looseObject({ totalCost: z.number().catch(0), wastedCost: z.number().catch(0), costPerHour: z.number().catch(0) })
     .optional()
@@ -134,9 +153,7 @@ const workloadSchema = z
             .catch({}),
         workloadLabels: z.record(z.string(), z.string()).catch({}),
         indicators: indicatorsSchema,
-        containers: lenientArray(containerSchema)
-            .transform(({ items }) => items)
-            .catch([]),
+        containers: containersSchema,
     })
     .transform((wire) => {
         const past = wire.costAnalysis.past30Days ?? wire.costAnalysis.pastPeriod;
