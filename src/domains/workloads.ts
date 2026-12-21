@@ -200,14 +200,16 @@ export interface WorkloadSnapshot {
 const snapshotSchema = z.looseObject({ data: lenientArray(workloadSchema) });
 
 /**
- * The cost fields every total and ranking is built on. One that is missing on every workload of
- * a snapshot was renamed or dropped upstream. That fails the response, because totals over
+ * The cost fields every documented response shape carries. One that is missing on every workload
+ * of a snapshot was renamed or dropped upstream. That fails the response, because totals over
  * nothing would describe a cluster that costs and wastes $0.
+ *
+ * `potentialSavings` is not here. The older documented shape has no such field, so its absence
+ * on every workload is reported through `missing` like any other absent figure.
  */
 const REQUIRED_COSTS = [
     ['total', '$.data[*].costAnalysis.past30Days.totalCost'],
     ['wasted', '$.data[*].costAnalysis.past30Days.wastedCost'],
-    ['potentialSavings', '$.data[*].costAnalysis.next30Days.potentialSavings'],
 ] as const;
 
 export function parseSnapshot(response: UpstreamResponse): WorkloadSnapshot {
