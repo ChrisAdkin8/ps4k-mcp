@@ -177,6 +177,8 @@ const deleteCluster = destructiveTool({
         cluster_uid: z.string().min(1).describe('UID of the cluster, as ps_list_clusters shows it. Names are not accepted here.'),
         confirm_name: z.string().min(1).describe('The exact current name of that cluster, as ps_list_clusters shows it.'),
     }),
+    // A repeat finds no cluster with that UID and deletes nothing, so it changes nothing the first call did not.
+    idempotent: true,
     async run(args, { ps }) {
         const { value } = await ps.read(endpoints.listClusters, {});
         const cluster = clusterByUid(value, args.cluster_uid);

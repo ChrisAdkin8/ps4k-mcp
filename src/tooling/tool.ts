@@ -69,6 +69,8 @@ interface ToolMeta {
     readonly access: Access;
     /** The schema the model sees. For list tools it already includes `limit` and `cursor`. */
     readonly input: z.ZodObject;
+    /** Built by the constructors from `access` and what a destructive tool declares, so a hint cannot disagree with what the tool is allowed to do. */
+    readonly annotations: ToolAnnotations;
 }
 
 /** `args` were validated against `input` by the SDK before `invoke` runs. */
@@ -111,6 +113,8 @@ function closed<S extends z.core.$ZodType>(schema: S): S {
     return schema;
 }
 
+const READ_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: true };
+
 /** A tool that returns one object and only reads. */
 export function readTool<Input extends z.ZodObject>(
     spec: ToolSpec<Input> & { readonly run: (args: z.output<Input>, env: ReadEnv) => Promise<RecordOutput> },
@@ -122,6 +126,7 @@ export function readTool<Input extends z.ZodObject>(
         description: spec.description,
         access: 'read',
         input: closed(spec.input),
+        annotations: READ_ONLY,
         invoke: (args, env) => spec.run(args as z.output<Input>, { ps: env.ps, now: env.now }),
     };
 }
@@ -158,6 +163,7 @@ export function listTool<Filters extends z.ZodObject>(spec: {
         description: spec.description,
         access: 'read',
         input,
+        annotations: READ_ONLY,
         resolve: (args, nowMs) => spec.resolve?.(args as z.output<Filters>, nowMs) ?? args,
         invoke: (args, page, env) => spec.run(args as z.output<Filters>, page, env),
     };
@@ -165,7 +171,11 @@ export function listTool<Filters extends z.ZodObject>(spec: {
 
 /** The only constructor that hands out a `PsWriter`. */
 export function destructiveTool<Input extends z.ZodObject>(
-    spec: ToolSpec<Input> & { readonly run: (args: z.output<Input>, env: WriteEnv) => Promise<RecordOutput> },
+    spec: ToolSpec<Input> & {
+        /** Whether a repeat of a call with the same arguments leaves PerfectScale as the first call left it. */
+        readonly idempotent: boolean;
+        readonly run: (args: z.output<Input>, env: WriteEnv) => Promise<RecordOutput>;
+    },
 ): Tool {
     return {
         kind: 'record',
@@ -174,18 +184,9 @@ export function destructiveTool<Input extends z.ZodObject>(
         description: spec.description,
         access: 'destructive',
         input: closed(spec.input),
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: spec.idempotent, openWorldHint: true },
         invoke: (args, env) => spec.run(args as z.output<Input>, env),
     };
-}
-
-/** Hints are derived from `access`, so they cannot disagree with what the tool is allowed to do. */
-export function annotationsFor(access: Access): ToolAnnotations {
-    switch (access) {
-        case 'read':
-            return { readOnlyHint: true, openWorldHint: true };
-        case 'destructive':
-            return { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
-    }
 }
 
 /**

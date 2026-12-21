@@ -16,7 +16,7 @@ import { type Logger, type Redactor, sdkLogger } from './log.js';
 import { decodeCursor, fingerprint } from './paging.js';
 import { type Clock, PerfectScale } from './perfectscale/client.js';
 import { renderFailure, renderOutput } from './tooling/render.js';
-import { annotationsFor, type Tool } from './tooling/tool.js';
+import type { Tool } from './tooling/tool.js';
 
 export const SERVER_INFO = { name: 'perfectscale', version: '0.1.0' } as const;
 
@@ -76,7 +76,7 @@ export function createApp(config: Config, deps: AppDeps): App {
                     title: tool.title,
                     description: tool.description,
                     inputSchema: tool.input,
-                    annotations: annotationsFor(tool.access),
+                    annotations: tool.annotations,
                 },
                 (args) => callTool(tool, args, { ps, config, deps }),
             );
