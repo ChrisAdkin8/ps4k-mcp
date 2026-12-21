@@ -241,6 +241,19 @@ test('a redirect from PerfectScale is reported as one, sends the operator to the
     await h.close();
 });
 
+test('a 408 on the auth call is described as a 408 on a data call is, as worth one retry', async () => {
+    const TIMED_OUT = 'PerfectScale failed with HTTP 408. One retry later may succeed, and it costs one API request.';
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.failNext('POST /auth/public_auth', { status: 408, body: { message: 'Request Timeout' } });
+    const atAuth = await h.call('ps_list_clusters');
+    h.fake.failNext('GET /clusters', { status: 408, body: { message: 'Request Timeout' } });
+    const atData = await h.call('ps_list_clusters');
+    assert.deepEqual([atAuth.text, atData.text], [TIMED_OUT, TIMED_OUT]);
+    assert.deepEqual(h.fake.requests.map((request) => request.operation), ['POST /auth/public_auth', 'POST /auth/public_auth', 'GET /clusters']);
+    await h.close();
+});
+
 test('a response whose body fails after the headers is a retryable failure, not a crash, and is not cached', async () => {
     const h = await connect();
     h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 3, cost: 1, waste: 2 } } });
