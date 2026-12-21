@@ -94,7 +94,8 @@ export function encodeCursor(print: string, anchor: PageAnchor): Cursor {
 }
 
 const STALE_CURSOR =
-    'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.';
+    'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page. ' +
+    'A cursor from a call without start_date and end_date also stops working when the default date range moves at midnight UTC, unless the call passes the range its result showed.';
 
 /**
  * `undefined` decodes to `FIRST`. A malformed cursor, or one whose fingerprint differs from
