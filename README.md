@@ -97,7 +97,7 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 | --- | --- | --- | --- |
 | `PERFECTSCALE_CLIENT_ID` | both | required | API token ID. |
 | `PERFECTSCALE_CLIENT_SECRET` | both | required | API token secret. Never logged or returned. |
-| `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password. |
+| `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password. The server follows no redirect from it. |
 | `PS4K_MCP_ALLOW_DELETE` | both | `false` | `true` registers `ps_delete_cluster`. The token then needs a role above Read Only. |
 | `PS4K_MCP_CACHE_TTL_SECONDS` | both | `300` | How long a fetched result is reused. |
 | `PS4K_MCP_MAX_WAIT_SECONDS` | both | `30` | Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time. |

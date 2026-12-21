@@ -138,6 +138,9 @@ interface CacheEntry {
 
 const NO_RATE_HEADERS: RateHeaders = { limit: null, remaining: null, reset: null, retryAfterMs: null };
 
+/** The statuses `fetch` would follow. */
+const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
 type TokenState =
     | { readonly kind: 'none' }
     | { readonly kind: 'pending'; readonly promise: Promise<Secret> }
@@ -352,7 +355,11 @@ export class PerfectScale implements PsWriter {
         }
     }
 
-    /** Put one admitted request on the wire, fold its end into the budget, and read its body. `window` is the budget window that admitted it. */
+    /**
+     * Put one admitted request on the wire, fold its end into the budget, and read its body. `window`
+     * is the budget window that admitted it. A redirect is not followed and fails here, for the auth
+     * call as for any other, because following one sends the request and its credentials elsewhere.
+     */
     async #transmit(outbound: Outbound, headers: Readonly<Record<string, string>>, window: number): Promise<UpstreamResponse> {
         const { clock, policy, log } = this.#deps;
         const started = clock.now();
@@ -362,6 +369,7 @@ export class PerfectScale implements PsWriter {
                 method: outbound.method,
                 headers: { accept: 'application/json', ...(outbound.body === null ? {} : { 'content-type': 'application/json' }), ...headers },
                 ...(outbound.body === null ? {} : { body: outbound.body }),
+                redirect: 'manual',
                 signal: AbortSignal.timeout(policy.requestTimeoutMs),
             });
         } catch (error) {
@@ -389,6 +397,7 @@ export class PerfectScale implements PsWriter {
             ms: now - started,
             remaining: this.#budget.remaining,
         });
+        if (REDIRECTS.has(response.status)) return fail({ kind: 'redirected', status: response.status });
         return { status: response.status, body };
     }
 

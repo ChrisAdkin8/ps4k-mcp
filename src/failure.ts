@@ -32,6 +32,8 @@ export type Failure =
     | { readonly kind: 'not_ready'; readonly what: string }
     /** 422 on the unevictable endpoints: the snapshot exists and its processing failed. Not an argument problem. */
     | { readonly kind: 'not_processed'; readonly what: string; readonly code: string | null; readonly detail: string; readonly retryable: boolean | null }
+    /** A redirect. It is never followed, because the address it names is not the configured API and would receive the credentials. */
+    | { readonly kind: 'redirected'; readonly status: number }
     /** 5xx, a network error, a timeout, or a response that broke off after its headers. `status` is `null` when no complete response arrived. */
     | { readonly kind: 'unavailable'; readonly status: number | null; readonly retryable: boolean }
     /** A 2xx body this server could not parse. `where` is a JSON path, never payload content. */
@@ -209,6 +211,11 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
                       : 'The arguments are not the cause. PerfectScale did not say whether a retry can help.';
             return `${head} ${next}`;
         }
+        case 'redirected':
+            return (
+                `PerfectScale answered with a redirect (HTTP ${failure.status}), and this server does not follow redirects. ` +
+                'The operator must check PERFECTSCALE_BASE_URL. Retrying will not help.'
+            );
         case 'unavailable': {
             const what =
                 failure.status === null

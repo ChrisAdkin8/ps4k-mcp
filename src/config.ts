@@ -51,7 +51,7 @@ export const ENV = {
     PERFECTSCALE_BASE_URL: {
         modes: ['stdio', 'http'],
         default: 'https://api.app.perfectscale.io/public/v1',
-        doc: 'Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password.',
+        doc: 'Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password. The server follows no redirect from it.',
     },
     PS4K_MCP_ALLOW_DELETE: {
         modes: ['stdio', 'http'],
