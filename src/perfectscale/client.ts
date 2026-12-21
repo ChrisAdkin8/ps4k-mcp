@@ -256,7 +256,7 @@ export class PerfectScale implements PsWriter {
                 continue;
             }
             const retryAfterSeconds = response.status === 429 ? this.budget().resets_in_s : null;
-            fail(failureFromUpstream({ effect: outbound.effect, status: response.status, body: response.body, retryAfterSeconds }));
+            fail(failureFromUpstream({ effect: outbound.effect, status: response.status, body: response.body, retryAfterSeconds }, this.#deps.redactor.scrub));
         }
     }
 

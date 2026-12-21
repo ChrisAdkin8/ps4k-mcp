@@ -44,10 +44,20 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 /** Fields are plain JSON. Headers and request or response bodies are never passed here. */
 export type Logger = (level: LogLevel, event: string, fields?: Readonly<Record<string, JsonValue>>) => void;
 
-/** `write` is `process.stderr.write` in production and an array push in tests. */
+/** Longest string field of a log line. */
+const MAX_FIELD_CHARS = 2000;
+
+/**
+ * `write` is `process.stderr.write` in production and an array push in tests.
+ * A string field is scrubbed before it is cut to length, because a cut through a secret leaves a
+ * part the redactor cannot match. The finished line is scrubbed again for everything else.
+ */
 export function createLogger(write: (line: string) => void, redactor: Redactor): Logger {
     return (level, event, fields) => {
-        const line = JSON.stringify({ time: new Date().toISOString(), level, event, ...fields });
+        const bounded = Object.fromEntries(
+            Object.entries(fields ?? {}).map(([key, value]) => [key, typeof value === 'string' ? redactor.scrub(value).slice(0, MAX_FIELD_CHARS) : value]),
+        );
+        const line = JSON.stringify({ time: new Date().toISOString(), level, event, ...bounded });
         write(`${redactor.scrub(line)}\n`);
     };
 }
@@ -63,8 +73,7 @@ function describeArgs(args: readonly unknown[]): string {
                 return String(arg);
             }
         })
-        .join(' ')
-        .slice(0, 2000);
+        .join(' ');
 }
 
 /** Routes the SDK's own diagnostics through the same sink, so they also stay off stdout and scrubbed. */

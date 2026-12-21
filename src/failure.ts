@@ -4,7 +4,8 @@
  *
  * The model recovers only from what the text tells it, so each kind maps to a sentence that
  * says whether to retry, what to change, or who has to act. Upstream bodies are never forwarded
- * raw. Only `detail` strings from the documented error shapes are quoted.
+ * raw. Only `detail` strings from the documented error shapes are quoted, and they are scrubbed
+ * before they are cut, because a cut through a secret leaves a part the redactor cannot match.
  */
 
 export type Failure =
@@ -77,7 +78,7 @@ interface ErrorBody {
  *   field errors      { message, error?: { field, message }, errors?: [...] }
  *   plain             { message, error?: string }
  */
-function readErrorBody(body: unknown): ErrorBody {
+function readErrorBody(body: unknown, scrub: (text: string) => string): ErrorBody {
     if (body === null || typeof body !== 'object') return { code: null, detail: null, retryable: null };
     const raw = body as Record<string, unknown>;
     const parts: string[] = [];
@@ -87,7 +88,7 @@ function readErrorBody(body: unknown): ErrorBody {
     if (typeof error === 'string' && text(error) !== null && text(error) !== lead) parts.push(error.trim());
     const fields = [fieldMessage(error), ...(Array.isArray(raw.errors) ? raw.errors.map(fieldMessage) : [])];
     for (const field of fields) if (field !== null && !parts.includes(field)) parts.push(field);
-    const detail = parts.length === 0 ? null : parts.join('. ').slice(0, MAX_DETAIL_CHARS);
+    const detail = parts.length === 0 ? null : scrub(parts.join('. ')).slice(0, MAX_DETAIL_CHARS);
     return {
         code: text(raw.code),
         detail,
@@ -96,10 +97,11 @@ function readErrorBody(body: unknown): ErrorBody {
 }
 
 /**
- * Normalize the three upstream error-body dialects into a `Failure`.
+ * Normalize the three upstream error-body dialects into a `Failure`. `scrub` removes secrets
+ * from the quoted detail before it is cut to length.
  */
-export function failureFromUpstream(error: UpstreamError): Failure {
-    const body = readErrorBody(error.body);
+export function failureFromUpstream(error: UpstreamError, scrub: (text: string) => string): Failure {
+    const body = readErrorBody(error.body, scrub);
     const { status } = error;
     if (status === 401) return { kind: 'credentials_rejected' };
     if (status === 403) return { kind: 'forbidden', effect: error.effect };
