@@ -350,7 +350,7 @@ test('a cost figure PerfectScale omits or mistypes is left out, ranks last in bo
     await h.close();
 });
 
-test('a cost field missing from every workload of a snapshot is reported as upstream drift, not as zero', async () => {
+test('total or wasted cost missing from every workload is upstream drift, and potential savings missing from every workload is counted under missing', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
     const lacking = (window: 'past30Days' | 'next30Days', field: string, names = ['a', 'b']) =>
@@ -365,7 +365,6 @@ test('a cost field missing from every workload of a snapshot is reported as upst
     const cases: [ReturnType<typeof lacking>, string][] = [
         [lacking('past30Days', 'totalCost'), '$.data[*].costAnalysis.past30Days.totalCost'],
         [lacking('past30Days', 'wastedCost'), '$.data[*].costAnalysis.past30Days.wastedCost'],
-        [lacking('next30Days', 'potentialSavings'), '$.data[*].costAnalysis.next30Days.potentialSavings'],
     ];
     for (const [workloads, where] of cases) {
         h.fake.seedWorkloads(PROD, workloads);
@@ -376,6 +375,25 @@ test('a cost field missing from every workload of a snapshot is reported as upst
         }
     }
 
+    // The older documented response shape has no potentialSavings at all, so its absence everywhere is not drift.
+    h.fake.seedWorkloads(PROD, lacking('next30Days', 'potentialSavings'));
+    const withoutSavings = await h.call('ps_list_workloads', { cluster: PROD });
+    assert.equal(withoutSavings.isError, false, withoutSavings.text);
+    const row = { namespace: 'shop', type: 'Deployment', replicas: 2, cost_30d: 100, wasted_30d: 10, automation: 'NotEnabled', policy: 'balanced' };
+    assert.deepEqual(withoutSavings.json?.workloads, [
+        { id: 'shop-Deployment-a', ...row, name: 'a' },
+        { id: 'shop-Deployment-b', ...row, name: 'b' },
+    ]);
+    assert.deepEqual(
+        [withoutSavings.json?.totals, withoutSavings.json?.missing],
+        [{ cost_30d: 200, wasted_30d: 20, potential_savings_30d: 0 }, { potential_savings_30d: 2 }],
+    );
+    const groupedWithoutSavings = await h.call('ps_summarize_workloads', { cluster: PROD });
+    assert.deepEqual(groupedWithoutSavings.json?.groups, [
+        { key: 'shop', workloads: 2, at_risk: 0, wasteful: 0, totals: { cost_30d: 200, wasted_30d: 20, potential_savings_30d: 0 }, missing: { potential_savings_30d: 2 } },
+    ]);
+
+    h.clock.advance(300_000);
     h.fake.seedWorkloads(PROD, [...lacking('next30Days', 'costIncrease'), ...lacking('past30Days', 'costPerHour', ['c', 'd'])]);
     const tolerated = await h.call('ps_list_workloads', { cluster: PROD });
     assert.deepEqual([tolerated.isError, tolerated.json?.total, tolerated.json?.missing], [false, 4, { cost_increase_30d: 2 }]);
