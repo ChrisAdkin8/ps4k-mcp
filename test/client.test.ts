@@ -264,13 +264,62 @@ test('a count taken from the gateway leaves room for the requests still in fligh
     clock.advance(3_000);
     fake.release(1);
     await settle();
-    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 57 });
 
     const more = await Promise.all(Array.from({ length: 8 }, (_, i) => outcomeOf(distinct(`second-${i}`))));
     assert.deepEqual(more, Array.from({ length: 8 }, () => 'rate_limited'));
     assert.equal(fake.requests.length, 10, 'the gateway saw its limit of 10 and nothing more');
     fake.release();
     assert.deepEqual(await Promise.all(inFlight), Array.from({ length: 8 }, () => 'ok'));
+});
+
+test('a slow answer whose reset is a countdown neither reopens a spent budget nor moves its reset later', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'delta' } });
+    const distinct = (name: string) => outcomeOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } }));
+    await ps.read(summary, {});
+    fake.holdNext(1);
+    const slow = distinct('slow');
+    await settle();
+
+    clock.advance(5_000);
+    const quick: string[] = [];
+    for (let i = 0; i < 8; i++) quick.push(await distinct(`quick-${i}`));
+    assert.deepEqual(quick, [...Array<string>(6).fill('ok'), 'rate_limited', 'rate_limited'], 'the request in flight is held against the count, so nine are sent');
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 55 });
+
+    fake.release();
+    assert.equal(await slow, 'ok');
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 55 }, 'the answer says 7 remain and counts 60 s, both as of 5 s ago');
+    const after = await Promise.all(Array.from({ length: 5 }, (_, i) => distinct(`after-${i}`)));
+    assert.deepEqual(after, Array<string>(5).fill('rate_limited'));
+    assert.equal(fake.requests.length, 9, 'nothing was sent that the gateway would refuse');
+});
+
+test('a gateway window that starts well after the one the client assumed is followed from a countdown reset', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'delta' } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    clock.advance(20_000);
+    for (let i = 0; i < 9; i++) await distinct(String(i));
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 }, 'the gateway window began with the first request, 20 s into the one the client assumed');
+
+    clock.advance(41_000);
+    await distinct('next');
+    assert.deepEqual(clock.sleeps, [19_250], 'the client waited for the gateway window to end, not for its own first guess');
+    assert.equal(fake.requests.length, 11);
+    assert.deepEqual(ps.budget(), { remaining: 9, resets_in_s: 60 });
+});
+
+test('a gateway window that starts within a second of the one the client assumed is followed from a countdown reset', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'delta' } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    clock.advance(500);
+    for (let i = 0; i < 9; i++) await distinct(String(i));
+
+    clock.advance(35_000);
+    await distinct('next');
+    assert.deepEqual(clock.sleeps, [25_250], 'the gateway window ends 60.5 s after the client was built, and waiting only 60 s would earn a 429');
+    assert.equal(fake.requests.length, 11);
+    assert.deepEqual(ps.budget(), { remaining: 9, resets_in_s: 60 });
 });
 
 test('one call waits at most the configured time in total, across the window wait and a 429 wait', async () => {
