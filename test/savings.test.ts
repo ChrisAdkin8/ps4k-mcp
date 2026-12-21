@@ -181,6 +181,26 @@ test('a cursor from a default date range is refused once the UTC day has changed
     await h.close();
 });
 
+test('a cursor refused under explicit dates is not blamed on a default date range, and one refused under the default range still is', async () => {
+    const STALE =
+        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.';
+    const MOVED =
+        'A cursor from a call without start_date and end_date also stops working when the default date range moves at midnight UTC, unless the call passes the range its result showed.';
+    const h = await connect();
+    h.fake.seed('POST /realized-savings/clusters', [row(1), row(2), row(3)]);
+
+    const dated = { group_by: 'cluster', start_date: '2026-11-01', end_date: '2026-12-01' };
+    const first = await h.call('ps_realized_savings_breakdown', { ...dated, limit: 2 });
+    const replayed = await h.call('ps_realized_savings_breakdown', { ...dated, limit: 3, cursor: first.json?.next_cursor });
+    assert.deepEqual([replayed.isError, replayed.text], [true, STALE]);
+
+    const undated = await h.call('ps_realized_savings_breakdown', { group_by: 'cluster', limit: 2 });
+    const again = await h.call('ps_realized_savings_breakdown', { group_by: 'cluster', limit: 3, cursor: undated.json?.next_cursor });
+    assert.deepEqual([again.isError, again.text], [true, `${STALE} ${MOVED}`]);
+    assert.equal(h.fake.count('POST /realized-savings/clusters'), 2, 'neither refused call sent a request');
+    await h.close();
+});
+
 test('the breakdown per workload needs cluster and namespace, and names map to the level', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
