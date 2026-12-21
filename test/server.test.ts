@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CLUSTERS, PROD } from './fixtures.js';
+import { CLUSTERS, PROD, WORKLOADS } from './fixtures.js';
 import { type CallResult, connect, type Harness, TEST_SECRET } from './harness.js';
 
 const MANY = Array.from({ length: 7 }, (_, i) => ({ id: String(i), uid: `00000000-0000-4000-8000-00000000000${i}`, name: `cluster-${i}-${'x'.repeat(60)}` }));
@@ -192,5 +192,26 @@ test('credentials echoed by PerfectScale reach neither a result nor the log', as
     const log = h.logLines.join('');
     assert.equal(log.includes(TEST_SECRET), false);
     assert.equal(log.includes(token), false);
+    await h.close();
+});
+
+test('an argument a tool does not declare is refused by name, at the top level and inside filters and exclude', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seedWorkloads(PROD, WORKLOADS);
+    const cases: [string, Record<string, unknown>, string][] = [
+        ['ps_list_workloads', { cluster: PROD, namespaces: ['platform'] }, 'Unrecognized key: "namespaces"'],
+        ['ps_get_cluster', { cluster: PROD, periods: '30d', verbose: true }, 'Unrecognized keys: "periods", "verbose"'],
+        ['ps_alert_summary', { type: 'cost' }, 'Unrecognized key: "type"'],
+        ['ps_list_alerts', { filters: { namespaces: ['payments'] } }, 'filters: Unrecognized key: "namespaces"'],
+        ['ps_list_alerts', { exclude: { cluster_uid: [PROD] } }, 'exclude: Unrecognized key: "cluster_uid"'],
+        ['ps_list_alert_filter_values', { field: 'namespace', filters: { severities: ['high'] } }, 'filters: Unrecognized key: "severities"'],
+    ];
+    for (const [tool, args, problem] of cases) {
+        const result = await h.call(tool, args);
+        assert.equal(result.isError, true, `${tool} ${JSON.stringify(args)} answered ${result.text.slice(0, 120)}`);
+        assert.equal(result.text, `Input validation error: Invalid arguments for tool ${tool}: ${problem}`);
+    }
+    assert.equal(h.fake.requests.length, 0);
     await h.close();
 });
