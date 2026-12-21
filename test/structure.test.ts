@@ -84,6 +84,13 @@ test('the Node version the package declares is the one the Docker image, the REA
     );
 });
 
+test('the server reports the version that package.json declares', async () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    const h = await connect();
+    assert.deepEqual(h.client.getServerVersion(), { name: 'perfectscale', version });
+    await h.close();
+});
+
 /** Paths of the object schemas under `schema` that accept keys they do not name. A free-form map carries a schema in `additionalProperties`. */
 function openObjects(schema: unknown, path: string): string[] {
     if (Array.isArray(schema)) return schema.flatMap((item, index) => openObjects(item, `${path}[${index}]`));
