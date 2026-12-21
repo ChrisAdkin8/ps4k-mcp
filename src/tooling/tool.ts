@@ -7,7 +7,7 @@ import type { ToolAnnotations } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 
 import { dropAbsent, type JsonObject } from '../json.js';
-import type { Page, PageAnchor, PageRequest } from '../paging.js';
+import { type Page, type PageAnchor, type PageRequest, paginate } from '../paging.js';
 import type { Fetched, PsReader, PsWriter } from '../perfectscale/client.js';
 
 /** The prefix keeps names unambiguous in hosts that do not namespace tools by server. */
@@ -210,6 +210,11 @@ export function record(
         identity: options.identity,
         asOfMs: options.from?.fetchedAtMs ?? null,
     };
+}
+
+/** The rows of an endpoint the API does not page, paged here, with the fetch time of the response they came from. */
+export function unpaged<T>(items: readonly T[], page: PageRequest, from: Fetched<unknown>): Fetched<Page<T>> {
+    return { value: paginate(items, page), fetchedAtMs: from.fetchedAtMs };
 }
 
 /** Build a `ListOutput` from a fetched page: project each item, carry total, anchors and fetch time. */

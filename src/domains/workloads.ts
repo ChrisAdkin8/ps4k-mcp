@@ -12,10 +12,9 @@ import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
 import { compact, type JsonObject, round } from '../json.js';
-import { paginate } from '../paging.js';
 import type { Fetched, PsReader } from '../perfectscale/client.js';
 import { lenientArray, measurement, parseWire, read, shape, type UpstreamResponse, WireMismatch } from '../perfectscale/endpoint.js';
-import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
+import { listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
 import { clusterArg, type ClusterRef, resolveCluster } from './clusters.js';
 
 const PERIODS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '30d'] as const;
@@ -695,7 +694,7 @@ const listWorkloads = listTool({
                 missing: missingFigures(matched),
             },
             key: 'workloads',
-            fetched: { value: paginate(ranked, page), fetchedAtMs: fetched.fetchedAtMs },
+            fetched: unpaged(ranked, page, fetched),
             row: args.view === 'summary' ? summaryRow : recommendationRow,
         });
     },
@@ -747,7 +746,7 @@ const summarizeWorkloads = listTool({
                 missing: missingFigures(matched),
             },
             key: 'groups',
-            fetched: { value: paginate(groups, page), fetchedAtMs: fetched.fetchedAtMs },
+            fetched: unpaged(groups, page, fetched),
             row: (group) => group,
         });
     },

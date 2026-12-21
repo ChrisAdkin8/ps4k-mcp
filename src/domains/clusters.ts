@@ -6,10 +6,9 @@ import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
 import type { JsonObject } from '../json.js';
-import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, lenientArray, measurement, noBody, read, shape, write } from '../perfectscale/endpoint.js';
-import { destructiveTool, listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
+import { destructiveTool, listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
 
 const clusterSchema = z.looseObject({
     uid: z.string(),
@@ -122,7 +121,7 @@ const listClusters = listTool({
         return rows({
             head: {},
             key: 'clusters',
-            fetched: { value: paginate(matched, page), fetchedAtMs: fetched.fetchedAtMs },
+            fetched: unpaged(matched, page, fetched),
             row: (cluster) => ({
                 uid: cluster.uid,
                 name: cluster.name,

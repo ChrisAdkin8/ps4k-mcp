@@ -5,10 +5,9 @@ import * as z from 'zod/v4';
 
 import { fail, ToolError } from '../failure.js';
 import { compact, type JsonObject } from '../json.js';
-import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, jsonDocument, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
-import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
+import { listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
 import { type ScopedCluster, scopeClusters, unresolvedClusters } from './clusters.js';
 
 /**
@@ -293,7 +292,7 @@ const listFilterValues = listTool({
         return rows({
             head: { field: args.field, ...unresolvedClusters(selected.clusters) },
             key: 'values',
-            fetched: { value: paginate(values, page), fetchedAtMs: fetched.fetchedAtMs },
+            fetched: unpaged(values, page, fetched),
             row: (value) => ({ value }),
         });
     },
@@ -310,7 +309,7 @@ const listRules = listTool({
         return rows({
             head: {},
             key: 'rules',
-            fetched: { value: paginate(fetched.value, page), fetchedAtMs: fetched.fetchedAtMs },
+            fetched: unpaged(fetched.value, page, fetched),
             row: (rule) =>
                 compact({
                     id: rule.id,
