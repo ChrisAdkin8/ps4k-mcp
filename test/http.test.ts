@@ -23,7 +23,7 @@ async function serve(exposure: HttpExposure, options: { echoCredentials?: boolea
     const logLines: string[] = [];
     const log = createLogger((line) => logLines.push(line), redactor);
     const app = createApp(config, { fetch: fake.fetch, clock, log, redactor });
-    const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { clock, log }), log);
+    const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { log }), log);
     const base = `http://127.0.0.1:${listening.port}`;
     return { base, fake, logLines, close: () => listening.close() };
 }

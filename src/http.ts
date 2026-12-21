@@ -26,7 +26,6 @@ import {
 
 import { bearerTokenOf, type HttpExposure, type Secret } from './config.js';
 import { type Logger, sdkLogger } from './log.js';
-import type { Clock } from './perfectscale/client.js';
 
 export interface HttpHandler {
     fetch(request: Request): Promise<Response>;
@@ -37,14 +36,15 @@ export interface HttpHandler {
  * Verifier for the one static token the operator configured. Plugging in JWT verification
  * later means replacing this function and nothing else, because the gate around it is the SDK's.
  */
-export function staticTokenVerifier(expected: Secret, clock: Clock): OAuthTokenVerifier {
+export function staticTokenVerifier(expected: Secret): OAuthTokenVerifier {
     const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
     const expectedDigest = digest(expected.reveal());
     return {
         async verifyAccessToken(token) {
             if (!timingSafeEqual(digest(token), expectedDigest)) throw new OAuthError(OAuthErrorCode.InvalidToken, 'Invalid token');
-            // The SDK gate rejects a token without expiresAt. The real token is not copied, so it cannot travel further.
-            return { token: '[static]', clientId: 'operator', scopes: [], expiresAt: Math.floor(clock.now() / 1000) + 3600 };
+            // The SDK gate rejects a token without expiresAt and compares it with the wall clock, so it is real time and never an injected clock.
+            // The real token is not copied, so it cannot travel further.
+            return { token: '[static]', clientId: 'operator', scopes: [], expiresAt: Math.floor(Date.now() / 1000) + 3600 };
         },
     };
 }
@@ -53,7 +53,7 @@ type Gate = (request: Request) => Promise<AuthInfo | Response>;
 
 const LOCAL_CALLER: AuthInfo = { token: '', clientId: 'local', scopes: [] };
 
-export function createHttpHandler(exposure: HttpExposure, factory: McpServerFactory, deps: { clock: Clock; log: Logger }): HttpHandler {
+export function createHttpHandler(exposure: HttpExposure, factory: McpServerFactory, deps: { log: Logger }): HttpHandler {
     const mcp = createMcpHandler(factory, {
         // No tool emits progress, so a single JSON body is always enough and proxies need no SSE support.
         responseMode: 'json',
@@ -62,7 +62,7 @@ export function createHttpHandler(exposure: HttpExposure, factory: McpServerFact
     });
 
     const token = bearerTokenOf(exposure);
-    const gate: Gate = token === null ? async () => LOCAL_CALLER : requireBearerAuth({ verifier: staticTokenVerifier(token, deps.clock) });
+    const gate: Gate = token === null ? async () => LOCAL_CALLER : requireBearerAuth({ verifier: staticTokenVerifier(token) });
     const loopback = exposure.kind === 'loopback';
     const allowedHosts = localhostAllowedHostnames();
     const allowedOrigins = localhostAllowedOrigins();

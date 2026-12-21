@@ -52,7 +52,7 @@ async function main(): Promise<void> {
             const { exposure } = config.transport;
             const token = bearerTokenOf(exposure);
             if (token !== null) redactor.add(token);
-            const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { clock: systemClock, log }), log);
+            const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { log }), log);
             close = () => listening.close();
             log('info', 'serving_http', { port: listening.port, tools: app.tools.length });
             break;
