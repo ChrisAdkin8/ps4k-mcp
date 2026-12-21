@@ -18,6 +18,11 @@ test('nothing in src/ writes to stdout, which is the protocol channel in stdio m
     assert.deepEqual(offenders, []);
 });
 
+test('the rate limit the model reads is written once, as DEFAULT_LIMIT, and never as a number in a text', () => {
+    const spelled = sourceFiles(SRC).filter((file) => /\b\d+ (API )?requests? per minute/.test(readFileSync(file, 'utf8')));
+    assert.deepEqual(spelled.map((file) => file.slice(SRC.length)), []);
+});
+
 /**
  * A file in src/domains/ is one of four kinds:
  * - `index.ts` lists the domains.
