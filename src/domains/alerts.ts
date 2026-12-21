@@ -3,7 +3,7 @@
  */
 import * as z from 'zod/v4';
 
-import { fail } from '../failure.js';
+import { fail, ToolError } from '../failure.js';
 import type { JsonObject, JsonValue } from '../json.js';
 import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
@@ -301,9 +301,12 @@ const getRule = readTool({
     name: 'ps_get_alert_rule',
     title: 'Get alert rule',
     description: 'Full configuration of one alert rule: targets, period, threshold and notification channels.',
-    input: z.object({ rule_id: z.uuid().describe('The id of a row from ps_list_alert_rules.') }),
+    input: z.object({ rule_id: z.guid().describe('The id of a row from ps_list_alert_rules.') }),
     async run(args, { ps }) {
-        const fetched = await ps.read(endpoints.getRule, { path: { id: args.rule_id } });
+        const fetched = await ps.read(endpoints.getRule, { path: { id: args.rule_id } }).catch((error: unknown) => {
+            if (error instanceof ToolError && error.failure.kind === 'not_found') fail({ ...error.failure, hint: 'Pass an id from ps_list_alert_rules.' });
+            throw error;
+        });
         return record({ rule: fetched.value }, { from: fetched });
     },
 });

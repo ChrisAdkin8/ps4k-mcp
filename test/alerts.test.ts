@@ -119,3 +119,13 @@ test('alert rules list compactly and one rule reads in full', async () => {
     assert.deepEqual(h.fake.sent('GET /alerts/rules/{id}'), [{ path: `/alerts/rules/${RULE_ID}`, query: {}, body: null }]);
     await h.close();
 });
+
+test('any 8-4-4-4-12 hex rule id reaches PerfectScale, and its 404 is explained', async () => {
+    const h = await connect();
+    const id = '22222222-2222-2222-2222-222222222222';
+    h.fake.failNext('GET /alerts/rules/{id}', { status: 404, body: { message: 'Alert rule not found' } });
+    const missing = await h.call('ps_get_alert_rule', { rule_id: id });
+    assert.equal(missing.text, 'Not found: Alert rule not found. Pass an id from ps_list_alert_rules.');
+    assert.deepEqual(h.fake.sent('GET /alerts/rules/{id}'), [{ path: `/alerts/rules/${id}`, query: {}, body: null }]);
+    await h.close();
+});
