@@ -39,7 +39,7 @@ export interface Budget {
 }
 
 export const WINDOW_MS = 60_000;
-/** The documented limit per minute. The budget starts from it, and every text the model reads that names the limit takes it from here. */
+/** The documented limit per minute. The budget holds it until the gateway reports its own, and a text the model reads names it as the documented default. */
 export const DEFAULT_LIMIT = 10;
 
 export function initialBudget(nowMs: number): Budget {

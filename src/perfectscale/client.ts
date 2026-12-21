@@ -339,7 +339,7 @@ export class PerfectScale implements PsWriter {
                 window = admission.budget.window;
                 break;
             }
-            if (admission.kind === 'reject') fail({ kind: 'rate_limited', retryInSeconds: admission.retryInSeconds });
+            if (admission.kind === 'reject') fail({ kind: 'rate_limited', retryInSeconds: admission.retryInSeconds, limit: this.#budget.limit });
             log('info', 'rate_wait', { operation: outbound.operation, ms: admission.ms });
             await clock.sleep(admission.ms);
         }

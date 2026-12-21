@@ -23,6 +23,7 @@ export const SERVER_INFO = { name: 'perfectscale', version: '0.1.0' } as const;
 
 /**
  * Sent once per session. States the three conventions and the budget, so tool descriptions do not repeat them.
+ * The limit is named as the documented default, because the gateway can report another one later.
  * A repeated call is only "normally" free, because one of its responses can have left the cache
  * and a new access token costs a request. `next_cursor` costs a request when it leads to the
  * next page of a list that PerfectScale pages.
@@ -31,7 +32,7 @@ export function instructionsFor(policy: Pick<Policy, 'cacheTtlMs'>): string {
     return [
         'PerfectScale for Kubernetes: cost, waste, resilience and automation data per cluster.',
         'Start with ps_list_clusters. Every cluster argument takes a cluster name or UID.',
-        `PerfectScale allows ${DEFAULT_LIMIT} API requests per minute for this whole server. ${describeCache(policy.cacheTtlMs / 1000)}, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.`,
+        `PerfectScale limits API requests per minute for this whole server, and the documented default is ${DEFAULT_LIMIT}. ${describeCache(policy.cacheTtlMs / 1000)}, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.`,
         'Prefer filters and sort_by over paging through everything. To continue a list, pass next_cursor as cursor and keep every other argument unchanged.',
         'Money is USD.',
     ].join('\n');

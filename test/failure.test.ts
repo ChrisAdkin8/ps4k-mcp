@@ -66,12 +66,12 @@ test('describeFailure tells the model what to do next', () => {
         'PerfectScale rejected the request (422 partial_month_range): Use startDate 2026-04-01 and endDate 2026-12-01 instead. Call ps_realized_savings_summary again with start_date and end_date set to that range.',
     );
     assert.equal(
-        describeFailure({ kind: 'rate_limited', retryInSeconds: 41 }, CONTEXT),
-        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 41 seconds. Nothing was sent. Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.',
+        describeFailure({ kind: 'rate_limited', retryInSeconds: 41, limit: 10 }, CONTEXT),
+        'PerfectScale rate limit reached (the documented default of 10 requests per minute, shared by every tool on this server). The next request is possible in 41 seconds. Nothing was sent. Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.',
     );
     assert.equal(
-        describeFailure({ kind: 'rate_limited', retryInSeconds: 1 }, AFTER_TWO_REQUESTS),
-        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 1 second. This call stopped after 2 requests, and its next one was not sent. Responses are cached for up to 90 seconds, so repeating a call made in that time is normally still free.',
+        describeFailure({ kind: 'rate_limited', retryInSeconds: 1, limit: 30 }, AFTER_TWO_REQUESTS),
+        'PerfectScale rate limit reached (30 requests per minute, shared by every tool on this server). The next request is possible in 1 second. This call stopped after 2 requests, and its next one was not sent. Responses are cached for up to 90 seconds, so repeating a call made in that time is normally still free.',
     );
     assert.equal(
         describeFailure({ kind: 'not_found', what: 'PerfectScale has no cluster named "x"', hint: 'Known clusters: a (1)' }, CONTEXT),

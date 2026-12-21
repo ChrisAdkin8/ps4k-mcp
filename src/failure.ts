@@ -21,8 +21,11 @@ export type Failure =
      * `partial_month_range`. `retryable` is the flag of an RFC 9457 problem body, `null` without one.
      */
     | { readonly kind: 'rejected'; readonly status: number; readonly code: string | null; readonly detail: string; readonly retryable: boolean | null }
-    /** This server refused to send: its budget is spent and the window is further away than the call may wait. */
-    | { readonly kind: 'rate_limited'; readonly retryInSeconds: number }
+    /**
+     * This server refused to send: its budget is spent and the window is further away than the call
+     * may wait. `limit` is the per-minute limit of that budget.
+     */
+    | { readonly kind: 'rate_limited'; readonly retryInSeconds: number; readonly limit: number }
     /** PerfectScale answered 429. A request was sent and refused. */
     | { readonly kind: 'throttled'; readonly retryInSeconds: number }
     /** 202 on the unevictable endpoints: the snapshot exists and is still being processed. */
@@ -181,8 +184,10 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
                 context.requestsSent === 0
                     ? 'Nothing was sent.'
                     : `This call stopped after ${plural(context.requestsSent, 'request')}, and its next one was not sent.`;
+            // The budget holds the documented limit until the gateway reports one, and a gateway that reports none can enforce another.
+            const limit = failure.limit === DEFAULT_LIMIT ? `the documented default of ${failure.limit}` : `${failure.limit}`;
             return (
-                `PerfectScale rate limit reached (${DEFAULT_LIMIT} requests per minute, shared by every tool on this server). ` +
+                `PerfectScale rate limit reached (${limit} requests per minute, shared by every tool on this server). ` +
                 `The next request is possible in ${plural(failure.retryInSeconds, 'second')}. ${sent} ${stillCached}`
             );
         }
