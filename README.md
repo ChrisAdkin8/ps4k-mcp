@@ -135,11 +135,12 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 | `ps_get_alert_rule` | Full configuration of one alert rule: targets, period, threshold and notification channels. | `rule_id` |
 <!-- tool-table:end -->
 
-Three conventions hold for every tool:
+Four conventions hold for every tool:
 
 - `cluster` takes a cluster name or UID. The server resolves both from the cached cluster list, trying the UID first and the name second. A tool that reads one cluster, such as `ps_list_workloads`, refuses a reference the list does not know. The realized savings tools, the alert filters and the automation events send such a reference as a UID and name it under `unresolved_clusters`, so a deleted cluster that realized savings still reports can be queried.
 - Every list tool takes `limit` and `cursor`. A result that has more rows carries `next_cursor`. Pass it as `cursor` and keep every other argument unchanged.
 - Every result is one compact JSON document. It ends with `meta.as_of` (when the data was fetched) and `meta.api_budget` (requests left this minute, and seconds until the window resets).
+- A result that would exceed `PS4K_MCP_MAX_RESULT_CHARS` is cut. A list returns fewer rows and a `next_cursor`. A single record drops its largest keys, names them under `omitted`, and always keeps the keys that identify it.
 
 ### Rate limit and cache
 
@@ -154,7 +155,7 @@ PerfectScale allows 10 requests per minute for the whole token. The server cache
 Each file in `src/domains/` owns one part of the API: its wire schemas, its endpoints and its tools. To expose a new PerfectScale operation, edit only the domain file it belongs to.
 
 1. Declare the endpoint in that file's `endpoints` object. Use `read` for a single response, `paged` for a paged list with its dialect (`SNAKE_BODY`, `CAMEL_QUERY` or `CAMEL_BODY`), or `write` for a change. The compiler checks the path parameters against the path string.
-2. Declare a tool with `readTool` or `listTool`. A list tool gets `limit` and `cursor` from `listTool`. Call `ps.read` or `ps.readPage`, and build the result with `record` or `rows`. A read tool cannot call a write endpoint. A write needs `destructiveTool`, which is registered only when the operator allows it.
+2. Declare a tool with `readTool` or `listTool`. A list tool gets `limit` and `cursor` from `listTool`. Call `ps.read` or `ps.readPage`, and build the result with `record` or `rows`. Pass `record` the `identity` keys, which the size budget never drops. A read tool cannot call a write endpoint. A write needs `destructiveTool`, which is registered only when the operator allows it.
 3. For a new domain file, add one line to `src/domains/index.ts`.
 4. Run `npm run docs` to regenerate the tables in this README, and `UPDATE_SNAPSHOT=1 npm test` to update the tool catalog snapshot.
 

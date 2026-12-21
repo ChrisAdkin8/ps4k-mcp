@@ -45,7 +45,7 @@ export async function guarantees(): Promise<void> {
         title: 'x',
         description: 'x',
         input: z.object({}),
-        run: async () => record({}),
+        run: async () => record({}, { identity: [] }),
     });
 
     // A read tool's environment cannot write.
@@ -57,7 +57,7 @@ export async function guarantees(): Promise<void> {
         run: async (_args, { ps }) => {
             // @ts-expect-error ps is a PsReader here
             await ps.write(clusters.deleteCluster, { path: { cluster_uid: 'x' } });
-            return record({});
+            return record({}, { identity: [] });
         },
     });
 

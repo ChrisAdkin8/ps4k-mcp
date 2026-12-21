@@ -185,10 +185,15 @@ const getPod = readTool({
     async run(args, { ps }) {
         const cluster = await resolveCluster(ps, args.cluster);
         const fetched = await ps.read(endpoints.getPod, { path: { clusterUid: cluster.uid, podUid: args.pod_id } });
-        // Reasons and remediation are never shed.
+        // The shed list names what the model needs least. Reasons and remediation are not on it, so they go only when the pod is still too large without those keys.
         return record(
             { cluster },
-            { from: fetched, shed: ['annotations', 'siblingPodNames', 'spec', 'labels'], received: fetched.value as unknown as Record<string, JsonValue> },
+            {
+                from: fetched,
+                shed: ['annotations', 'siblingPodNames', 'spec', 'labels'],
+                received: fetched.value as unknown as Record<string, JsonValue>,
+                identity: ['cluster', 'id', 'name', 'namespace'],
+            },
         );
     },
 });

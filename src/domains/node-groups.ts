@@ -205,7 +205,7 @@ const getNodeGroup = readTool({
         const { data, meta } = fetched.value;
         return record(
             { cluster, period: args.period ?? '30d', timeframe: meta?.timeframe, pricing_source: meta?.pricingSource },
-            { from: fetched, shed: ['labels', 'nodeTypes'], received: data as unknown as Record<string, JsonValue> },
+            { from: fetched, shed: ['labels', 'nodeTypes'], received: data as unknown as Record<string, JsonValue>, identity: ['cluster', 'period', 'id'] },
         );
     },
 });

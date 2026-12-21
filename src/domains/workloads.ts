@@ -779,7 +779,10 @@ const getWorkload = readTool({
                 hint: hints.filter(Boolean).join(' '),
             });
         }
-        return record({ cluster, period: args.period, workload: workloadDetail(workload) }, { from: fetched });
+        return record(
+            { cluster, period: args.period, workload: workloadDetail(workload) },
+            { from: fetched, identity: ['cluster', 'period', 'workload.id', 'workload.namespace', 'workload.name', 'workload.type'] },
+        );
     },
 });
 

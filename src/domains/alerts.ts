@@ -247,7 +247,7 @@ const alertSummary = readTool({
     input: z.object({}),
     async run(_args, { ps }) {
         const fetched = await ps.read(endpoints.alertSummary, {});
-        return record({ active: fetched.value.active }, { from: fetched });
+        return record({ active: fetched.value.active }, { from: fetched, identity: [] });
     },
 });
 
@@ -319,7 +319,7 @@ const getRule = readTool({
             if (error instanceof ToolError && error.failure.kind === 'not_found') fail({ ...error.failure, hint: 'Pass an id from ps_list_alert_rules.' });
             throw error;
         });
-        return record({}, { from: fetched, received: { rule: fetched.value } });
+        return record({}, { from: fetched, received: { rule: fetched.value }, identity: ['rule.id', 'rule.name'] });
     },
 });
 

@@ -239,7 +239,7 @@ const summary = readTool({
                 cpu_core_hours_saved: hours(summary.cpuCoreHoursSaved),
                 memory_gb_hours_saved: hours(summary.memoryGbHoursSaved),
             },
-            { from: fetched },
+            { from: fetched, identity: ['scope', 'range'] },
         );
     },
 });

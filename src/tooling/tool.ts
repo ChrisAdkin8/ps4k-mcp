@@ -31,10 +31,17 @@ export interface RecordOutput {
     readonly kind: 'record';
     readonly body: JsonObject;
     /**
-     * Top-level keys of `body` the renderer may drop, in this order, when the result exceeds
-     * the size budget. Dropped keys are named in the result under `omitted`.
+     * Top-level keys of `body` the renderer drops first, in this order, when the result exceeds
+     * the size budget. After them it drops the largest remaining keys. Dropped keys are named in
+     * the result under `omitted`.
      */
     readonly shed: readonly string[];
+    /**
+     * Keys that say which record this is. The renderer never drops them. A dotted key such as
+     * `workload.id` names a key one level down. It keeps `workload`, and the other keys of
+     * `workload` can then be dropped one by one.
+     */
+    readonly identity: readonly string[];
     readonly asOfMs: number | null;
 }
 
@@ -176,16 +183,23 @@ export function annotationsFor(access: Access): ToolAnnotations {
  * Build a `RecordOutput`. `body` is what the server builds, and loses its `undefined` and `null`
  * values. `received` is a document from PerfectScale: its keys follow `body` and reach the
  * model with every key and value as received, because a `null` there can carry meaning.
+ * `identity` is required, so every record tool states which keys the size budget must not drop.
  */
 export function record(
     body: JsonObject,
-    options?: { readonly from?: Fetched<unknown>; readonly shed?: readonly string[]; readonly received?: JsonObject },
+    options: {
+        readonly identity: readonly string[];
+        readonly from?: Fetched<unknown>;
+        readonly shed?: readonly string[];
+        readonly received?: JsonObject;
+    },
 ): RecordOutput {
     return {
         kind: 'record',
-        body: { ...dropAbsent(body), ...options?.received },
-        shed: options?.shed ?? [],
-        asOfMs: options?.from?.fetchedAtMs ?? null,
+        body: { ...dropAbsent(body), ...options.received },
+        shed: options.shed ?? [],
+        identity: options.identity,
+        asOfMs: options.from?.fetchedAtMs ?? null,
     };
 }
 

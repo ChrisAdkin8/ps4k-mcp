@@ -165,7 +165,7 @@ const getCluster = readTool({
                 },
                 period: args.period,
             },
-            { from: fetched, received: { emission: detail.emission } },
+            { from: fetched, received: { emission: detail.emission }, identity: ['cluster', 'period'] },
         );
     },
 });
@@ -196,7 +196,7 @@ const deleteCluster = destructiveTool({
             });
         }
         await ps.write(endpoints.deleteCluster, { path: { cluster_uid: cluster.uid } });
-        return record({ deleted: { uid: cluster.uid, name: cluster.name } });
+        return record({ deleted: { uid: cluster.uid, name: cluster.name } }, { identity: ['deleted'] });
     },
 });
 

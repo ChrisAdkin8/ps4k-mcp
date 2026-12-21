@@ -36,16 +36,24 @@ export function renderOutput(output: ToolOutput, env: RenderEnv): CallToolResult
     };
 
     if (output.kind === 'record') {
-        const body: Record<string, unknown> = { ...output.body };
+        let body: Record<string, unknown> = output.body;
         const omitted: string[] = [];
         const render = (): string => JSON.stringify({ ...body, ...(omitted.length > 0 ? { omitted } : {}), meta });
         let rendered = render();
+        const drop = (path: KeyPath): void => {
+            body = without(body, path);
+            omitted.push(path.join('.'));
+            rendered = render();
+        };
         for (const key of output.shed) {
             if (rendered.length <= env.maxChars) break;
-            if (!(key in body)) continue;
-            delete body[key];
-            omitted.push(key);
-            rendered = render();
+            if (key in body) drop([key]);
+        }
+        // The identifying keys are delivered even when they alone exceed the budget, as a list always delivers one row.
+        while (rendered.length > env.maxChars) {
+            const [largest] = droppable(body, output.identity).sort((a, b) => b.chars - a.chars);
+            if (largest === undefined) break;
+            drop(largest.path);
         }
         return text(env.scrub, rendered);
     }
@@ -70,6 +78,45 @@ export function renderOutput(output: ToolOutput, env: RenderEnv): CallToolResult
     const cursorChars = longestCursor + ',"next_cursor":"","returned":0000'.length;
     const shown = fitRows(output.rows, overhead + cursorChars, env.maxChars);
     return text(env.scrub, document(shown));
+}
+
+/** A top-level key of a record, or a key one level down. */
+type KeyPath = readonly [string] | readonly [string, string];
+
+interface Droppable {
+    readonly path: KeyPath;
+    /** What the key and its value take in the rendered document. */
+    readonly chars: number;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * The keys of `body` the size budget may drop, with the characters each one takes. A top-level
+ * key that `identity` names is kept. One that holds identifying keys, named as `parent.child`,
+ * is kept too, and its other keys are offered one by one.
+ */
+function droppable(body: Readonly<Record<string, unknown>>, identity: readonly string[]): Droppable[] {
+    const chars = (key: string, value: unknown): number => JSON.stringify(key).length + JSON.stringify(value).length;
+    return Object.entries(body).flatMap(([key, value]): Droppable[] => {
+        if (identity.includes(key)) return [];
+        const kept = identity.filter((name) => name.startsWith(`${key}.`)).map((name) => name.slice(key.length + 1));
+        if (kept.length === 0 || !isObject(value)) return [{ path: [key], chars: chars(key, value) }];
+        return Object.entries(value)
+            .filter(([child]) => !kept.includes(child))
+            .map(([child, inner]) => ({ path: [key, child], chars: chars(child, inner) }));
+    });
+}
+
+function without(body: Readonly<Record<string, unknown>>, path: KeyPath): Record<string, unknown> {
+    const [key, child] = path;
+    const { [key]: value, ...rest } = body;
+    if (child === undefined || !isObject(value)) return rest;
+    const { [child]: _dropped, ...inner } = value;
+    // Rebuilt in the original key order, so dropping a nested key does not move its parent to the end.
+    return Object.fromEntries(Object.entries(body).map(([name, held]) => [name, name === key ? inner : held]));
 }
 
 export function renderFailure(failure: Failure, context: FailureContext, scrub: (text: string) => string): CallToolResult {
