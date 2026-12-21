@@ -500,7 +500,11 @@ export function groupWorkloads(
 ): readonly WorkloadGroup[] {
     const members = new Map<string, Workload[]>();
     for (const workload of list) {
-        for (const key of groupKeys(workload, groupBy)) members.set(key, [...(members.get(key) ?? []), workload]);
+        for (const key of groupKeys(workload, groupBy)) {
+            const group = members.get(key);
+            if (group === undefined) members.set(key, [workload]);
+            else group.push(workload);
+        }
     }
     const groups = [...members].map(([key, workloads]) => ({
         group: {
