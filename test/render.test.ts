@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { decodeCursor, FIRST } from '../src/paging.js';
-import { fitRows, renderFailure, renderOutput } from '../src/tooling/render.js';
+import { renderFailure, renderOutput } from '../src/tooling/render.js';
 
 const ENV = { maxChars: 24_000, budget: { remaining: 7, resets_in_s: 52 }, print: 'print-1', scrub: (text: string) => text.replaceAll('s3cret', '[redacted]') };
 const AS_OF = Date.parse('2026-12-21T10:42:07.123Z');
@@ -85,9 +85,9 @@ test('a list over the budget is trimmed and its cursor resumes at the first row 
     const text = textOf(renderOutput(output, { ...ENV, maxChars: 700 }));
     assert.ok(text.length <= 700, `fits the budget (${text.length})`);
     const trimmed = JSON.parse(text) as Record<string, unknown>;
-    assert.equal(trimmed.returned, 3);
-    assert.deepEqual((trimmed.items as { id: string }[]).map((row) => row.id), ['row-0', 'row-1', 'row-2']);
-    assert.deepEqual(decodeCursor(trimmed.next_cursor as string, 'print-1'), { token: 'p1', offset: 3 });
+    assert.equal(trimmed.returned, 4);
+    assert.deepEqual((trimmed.items as { id: string }[]).map((row) => row.id), ['row-0', 'row-1', 'row-2', 'row-3']);
+    assert.deepEqual(decodeCursor(trimmed.next_cursor as string, 'print-1'), { token: 'p1', offset: 4 });
     assert.equal(trimmed.note, 'Trimmed to fit the result size budget. Continue with next_cursor.');
     assert.equal(trimmed.total, 25);
 });
@@ -118,8 +118,11 @@ test('the last page has no cursor and every result is scrubbed', () => {
     });
 });
 
-test('fitRows always delivers one row so paging advances', () => {
-    assert.equal(fitRows([{ a: 'x'.repeat(500) }, { b: 1 }], 100, 200), 1);
-    assert.equal(fitRows([{ a: 1 }, { b: 2 }, { c: 3 }], 0, 16), 2);
-    assert.equal(fitRows([], 0, 10), 0);
+test('a list always delivers one row, however small the budget, so paging advances', () => {
+    const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ a: 'x'.repeat(500) }, { b: 1 }], total: null, at: FIRST, after: null, asOfMs: null };
+    const result = JSON.parse(textOf(renderOutput(output, { ...ENV, maxChars: 10 }))) as Record<string, unknown>;
+    assert.deepEqual([result.items, result.returned], [[{ a: 'x'.repeat(500) }], 1]);
+    assert.deepEqual(decodeCursor(result.next_cursor as string, 'print-1'), { token: null, offset: 1 });
+    const empty = { ...output, rows: [] };
+    assert.equal(textOf(renderOutput(empty, { ...ENV, maxChars: 10 })), '{"items":[],"returned":0,"meta":{"api_budget":{"remaining":7,"resets_in_s":52}}}');
 });

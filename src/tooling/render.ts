@@ -9,7 +9,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 
 import { describeFailure, type Failure, type FailureContext } from '../failure.js';
-import type { JsonObject } from '../json.js';
 import { anchorAfter, encodeCursor } from '../paging.js';
 import type { BudgetView } from '../perfectscale/rate.js';
 import type { ToolOutput } from './tool.js';
@@ -71,13 +70,26 @@ export function renderOutput(output: ToolOutput, env: RenderEnv): CallToolResult
             meta,
         });
     };
-    const overhead = JSON.stringify({ ...output.head, ...total, [output.key]: [], note: TRIMMED_NOTE, meta }).length;
-    const longestCursor = Math.max(
-        ...[output.at.token, output.after?.token ?? null].map((token) => encodeCursor(env.print, { token, offset: 1e9 }).length),
-    );
-    const cursorChars = longestCursor + ',"next_cursor":"","returned":0000'.length;
-    const shown = fitRows(output.rows, overhead + cursorChars, env.maxChars);
-    return text(env.scrub, document(shown));
+    const scrubbed = (shown: number): string => env.scrub(document(shown));
+    return { content: [{ type: 'text', text: scrubbed(rowsThatFit(output.rows.length, scrubbed, env.maxChars)) }] };
+}
+
+/**
+ * The most leading rows whose rendered document fits in `maxChars`, measured. At least 1, so a
+ * single oversized row is still delivered and paging always advances. A cut document carries a
+ * note and a cursor that the whole list may lack, so the whole list is measured on its own. Below
+ * it, the document only grows with each row shown, so a binary search finds the cut.
+ */
+function rowsThatFit(count: number, render: (shown: number) => string, maxChars: number): number {
+    if (count === 0 || render(count).length <= maxChars) return count;
+    let fits = 1;
+    let tooMany = count;
+    while (tooMany - fits > 1) {
+        const middle = Math.floor((fits + tooMany) / 2);
+        if (render(middle).length <= maxChars) fits = middle;
+        else tooMany = middle;
+    }
+    return fits;
 }
 
 /** A top-level key of a record, or a key one level down. */
@@ -121,20 +133,4 @@ function without(body: Readonly<Record<string, unknown>>, path: KeyPath): Record
 
 export function renderFailure(failure: Failure, context: FailureContext, scrub: (text: string) => string): CallToolResult {
     return { content: [{ type: 'text', text: scrub(describeFailure(failure, context)) }], isError: true };
-}
-
-/**
- * How many leading rows fit in `maxChars` once `overheadChars` is spent. At least 1, so a single
- * oversized row is still delivered and paging always advances.
- */
-export function fitRows(rows: readonly JsonObject[], overheadChars: number, maxChars: number): number {
-    let used = overheadChars;
-    let shown = 0;
-    for (const row of rows) {
-        used += JSON.stringify(row).length + 1;
-        if (used > maxChars && shown > 0) break;
-        shown += 1;
-        if (used > maxChars) break;
-    }
-    return shown;
 }
