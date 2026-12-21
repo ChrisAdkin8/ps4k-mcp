@@ -243,6 +243,32 @@ test('a secret that straddles the 600-character cut of an upstream error detail 
     await h.close();
 });
 
+test('an id of "." or ".." is refused before any request, because a URL would resolve it to another operation', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const cases: [string, Record<string, unknown>, string][] = [
+        ['ps_get_node_group', { node_group: '..' }, '".." is not an id PerfectScale can address. Pass an id exactly as a list tool returned it.'],
+        ['ps_get_node_group', { node_group: '.' }, '"." is not an id PerfectScale can address. Pass an id exactly as a list tool returned it.'],
+        ['ps_get_unevictable_pod', { pod_id: '..' }, '".." is not an id PerfectScale can address. Pass an id exactly as a list tool returned it.'],
+        ['ps_get_unevictable_pod', { pod_id: '.' }, '"." is not an id PerfectScale can address. Pass an id exactly as a list tool returned it.'],
+    ];
+    for (const [tool, args, text] of cases) {
+        const result = await h.call(tool, { cluster: PROD, ...args });
+        assert.equal(result.isError, true, `${tool} ${JSON.stringify(args)} answered ${result.text.slice(0, 120)}`);
+        assert.equal(result.text, text);
+    }
+    assert.deepEqual(
+        h.fake.requests.map((request) => request.path),
+        ['/auth/public_auth', '/clusters'],
+    );
+
+    h.fake.respond('GET /clusters/{clusterUid}/node-groups/{nodeGroupName}', { data: nodeGroup('..hidden'), meta: { timeframe: 'P30D' } });
+    const dotted = await h.call('ps_get_node_group', { cluster: PROD, node_group: '..hidden' });
+    assert.equal(dotted.json?.id, '..hidden');
+    assert.equal(h.fake.requests.at(-1)?.path, `/clusters/${PROD}/node-groups/..hidden`);
+    await h.close();
+});
+
 test('an argument a tool does not declare is refused by name, at the top level and inside filters and exclude', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
