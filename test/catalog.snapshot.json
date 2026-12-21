@@ -120,5 +120,51 @@
       "cluster",
       "node_group"
     ]
+  },
+  {
+    "name": "ps_list_unevictable_pods",
+    "title": "List unevictable pods",
+    "description": "Pods that block node scale-down in a cluster. One row per pod with its reasons and the hourly cost it blocks, highest cost first.",
+    "arguments": [
+      "cluster",
+      "namespace",
+      "reason",
+      "node_group",
+      "min_blocked_cost_hourly",
+      "labels",
+      "muted",
+      "order",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "cluster"
+    ]
+  },
+  {
+    "name": "ps_get_unevictable_pod",
+    "title": "Get unevictable pod",
+    "description": "One unevictable pod in full: every reason with its remediation, the nodes it blocks, and its scheduling spec.",
+    "arguments": [
+      "cluster",
+      "pod_id"
+    ],
+    "required": [
+      "cluster",
+      "pod_id"
+    ]
+  },
+  {
+    "name": "ps_list_unevictable_mutes",
+    "title": "List muted unevictable workloads",
+    "description": "Workloads whose unevictable findings are muted in a cluster, with who muted them and the note.",
+    "arguments": [
+      "cluster",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "cluster"
+    ]
   }
 ]

@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { filterExpression } from '../src/domains/unevictable.js';
+import { ToolError } from '../src/failure.js';
+import { CLUSTERS, PROD } from './fixtures.js';
+import { connect } from './harness.js';
+
+const PODS = 'GET /clusters/{clusterUid}/unevictable-pods';
+const POD = 'GET /clusters/{clusterUid}/unevictable-pods/{podUid}';
+
+function pod(id: string, cost: string, reasonCode: string | null): Record<string, unknown> {
+    return {
+        id,
+        name: `pod-${id}`,
+        namespace: 'payments',
+        workload: { id: `payments-Deployment-${id}`, name: `api-${id}`, type: 'Deployment' },
+        reasons: [{ reason: 'PDB Violation', reasonCode, details: 'minAvailable equals replicas' }],
+        phase: 'Running',
+        startTime: '2026-12-01T00:00:00Z',
+        annotations: { big: 'x'.repeat(100) },
+        spec: { node: 'ip-1', nodeGroup: 'general', priority: 0 },
+        blockedNodeCount: 1,
+        blockedNodes: ['ip-1'],
+        blockedCostHourly: { amount: cost, currency: 'USD' },
+        mute: false,
+    };
+}
+
+test('ps_list_unevictable_pods reads /unevictable-pods with a written filter and projects compact rows', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed(PODS, [pod('p1', '0.4210', 'pod_disruption_budget'), pod('p2', '0.10', null)], {
+        snapshotTime: '2026-12-21T09:00:00Z',
+        algorithmVersion: 'v3',
+        summary: { totalPods: 400, unevictablePods: 2, mute: 0, totalNodes: 20 },
+    });
+    const result = await h.call('ps_list_unevictable_pods', {
+        cluster: 'prod-us-east-1',
+        namespace: ['payments', 'ledger'],
+        reason: ['pod_disruption_budget'],
+        node_group: ['general'],
+        min_blocked_cost_hourly: 0.05,
+        labels: { 'app.kubernetes.io/team': 'core' },
+    });
+    assert.deepEqual(result.json, {
+        cluster: { uid: PROD, name: 'prod-us-east-1' },
+        snapshot_time: '2026-12-21T09:00:00Z',
+        summary: { totalPods: 400, unevictablePods: 2, mute: 0, totalNodes: 20 },
+        pods: [
+            { id: 'p1', name: 'pod-p1', namespace: 'payments', workload: 'Deployment/api-p1', node_group: 'general', reasons: ['pod_disruption_budget'], blocked_cost_hourly: 0.421, blocked_nodes: 1 },
+            { id: 'p2', name: 'pod-p2', namespace: 'payments', workload: 'Deployment/api-p2', node_group: 'general', reasons: ['PDB Violation'], blocked_cost_hourly: 0.1, blocked_nodes: 1 },
+        ],
+        returned: 2,
+        meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } },
+    });
+    assert.deepEqual(h.fake.sent(PODS), [
+        {
+            path: `/clusters/${PROD}/unevictable-pods`,
+            query: {
+                filter: 'namespace:payments,ledger|reasonCode:pod_disruption_budget|nodeGroup:general|blockedCostHourly:gte:0.05|labels.app.kubernetes.io/team:core',
+                mute: 'exclude',
+                pageSize: '25',
+                sortBy: 'blockedCostHourly',
+                sortOrder: 'desc',
+            },
+            body: null,
+        },
+    ]);
+    await h.close();
+});
+
+test('a filter value the syntax cannot express fails before any request', async () => {
+    const h = await connect();
+    const result = await h.call('ps_list_unevictable_pods', { cluster: PROD, namespace: ['a,b'] });
+    assert.equal(result.isError, true);
+    assert.equal(result.text, 'namespace value "a,b" contains | , or :, which the PerfectScale filter syntax cannot express. Drop that value and filter the rows yourself.');
+    assert.equal(h.fake.requests.length, 0);
+    await h.close();
+});
+
+test('a snapshot still processing (202) says so and is not cached', async () => {
+    const h = await connect();
+    h.fake.seed(PODS, [pod('p1', '1', 'strict_affinity')]);
+    h.fake.failNext(PODS, { status: 202, body: { status: 'processing' } });
+    const pending = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.equal(pending.isError, true);
+    assert.equal(pending.text, 'PerfectScale is still processing the unevictable-pods snapshot. Try again in about a minute. Each retry costs one API request.');
+    const ready = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.equal(ready.json?.returned, 1);
+    assert.equal(h.fake.count(PODS), 2);
+    await h.close();
+});
+
+test('ps_get_unevictable_pod returns the pod with its reasons', async () => {
+    const h = await connect();
+    const detail = { ...pod('p1', '0.42', 'pod_disruption_budget'), siblingPodNames: ['pod-p1b'] };
+    h.fake.respond(POD, detail);
+    const result = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });
+    const { meta, ...body } = result.json ?? {};
+    assert.deepEqual(body, { cluster: { uid: PROD }, ...detail });
+    assert.deepEqual(meta, { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 8, resets_in_s: 60 } });
+    assert.deepEqual(h.fake.sent(POD), [{ path: `/clusters/${PROD}/unevictable-pods/p1`, query: {}, body: null }]);
+    await h.close();
+});
+
+test('ps_list_unevictable_mutes lists who muted what', async () => {
+    const h = await connect();
+    h.fake.seed('GET /clusters/{clusterUid}/unevictable-muted-workloads', [
+        { clusterUid: PROD, id: 'payments-Deployment-api', namespace: 'payments', workloadName: 'api', note: 'PDB on purpose', createdBy: 'ops@example.com', createTime: '2026-10-01T00:00:00Z', updateTime: '2026-10-01T00:00:00Z' },
+    ]);
+    const result = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
+    assert.deepEqual(result.json?.muted_workloads, [
+        { workload_id: 'payments-Deployment-api', namespace: 'payments', workload: 'api', note: 'PDB on purpose', muted_by: 'ops@example.com', muted_at: '2026-10-01T00:00:00Z' },
+    ]);
+    assert.deepEqual(h.fake.sent('GET /clusters/{clusterUid}/unevictable-muted-workloads')[0]?.query, { pageSize: '50' });
+    await h.close();
+});
+
+test('filterExpression writes the documented example and nothing for no filters', () => {
+    assert.equal(filterExpression({ namespace: ['payments'], min_blocked_cost_hourly: 10 }), 'namespace:payments|blockedCostHourly:gte:10');
+    assert.equal(filterExpression({}), undefined);
+    assert.throws(() => filterExpression({ labels: { 'a:b': 'c' } }), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
+});

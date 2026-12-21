@@ -10,6 +10,7 @@ import type { AnyEndpoint } from '../perfectscale/endpoint.js';
 import type { Tool } from '../tooling/tool.js';
 import * as clusters from './clusters.js';
 import * as nodeGroups from './node-groups.js';
+import * as unevictable from './unevictable.js';
 import * as workloads from './workloads.js';
 
 interface Domain {
@@ -18,14 +19,14 @@ interface Domain {
 }
 
 /** Order is the order of `tools/list` and of the README table. */
-const domains: readonly Domain[] = [clusters, workloads, nodeGroups];
+const domains: readonly Domain[] = [clusters, workloads, nodeGroups, unevictable];
 
 export const allTools: readonly Tool[] = domains.flatMap((domain) => domain.tools);
 
 export const allEndpoints: readonly AnyEndpoint[] = domains.flatMap((domain) => Object.values(domain.endpoints));
 
 /** Operation key to the reason it has no endpoint. */
-export const notExposed: Readonly<Record<string, string>> = {};
+export const notExposed: Readonly<Record<string, string>> = { ...unevictable.notExposed };
 
 /**
  * The tools this process registers. The single place the destructive gate is applied:
