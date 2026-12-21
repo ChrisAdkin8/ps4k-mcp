@@ -6,8 +6,8 @@
 import * as z from 'zod/v4';
 
 import { fail, ToolError } from '../failure.js';
-import { compact, type JsonObject, type JsonValue } from '../json.js';
-import { bodyOf, CAMEL_QUERY, money, paged, pageOf, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
+import { compact, type JsonObject } from '../json.js';
+import { bodyOf, CAMEL_QUERY, jsonDocument, money, paged, pageOf, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { clusterArg, resolveCluster } from './clusters.js';
 
@@ -83,7 +83,7 @@ export const endpoints = {
     getPod: read({
         method: 'GET',
         path: '/clusters/{clusterUid}/unevictable-pods/{podUid}',
-        parse: whenReady(bodyOf(z.looseObject({ id: z.string(), name: z.string() }))),
+        parse: whenReady(bodyOf(z.looseObject({ id: z.string(), name: z.string() }).and(jsonDocument))),
     }),
     mutedWorkloads: paged({
         method: 'GET',
@@ -209,7 +209,7 @@ const getPod = readTool({
             {
                 from: fetched,
                 shed: ['annotations', 'siblingPodNames', 'spec', 'labels'],
-                received: fetched.value as unknown as Record<string, JsonValue>,
+                received: fetched.value,
                 identity: ['cluster', 'id', 'name', 'namespace'],
             },
         );

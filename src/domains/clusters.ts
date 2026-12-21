@@ -42,11 +42,7 @@ export const endpoints = {
 export const clusterArg = z.string().min(1).describe('Cluster name or UID. ps_list_clusters shows both.');
 
 /** Echoed at the top of every cluster-scoped result, so the model sees which cluster a name resolved to. */
-export interface ClusterRef {
-    readonly [key: string]: string | undefined;
-    readonly uid: string;
-    readonly name: string;
-}
+export type ClusterRef = { readonly uid: string; readonly name: string };
 
 function knownClusters(clusters: readonly Cluster[]): string {
     const shown = clusters.slice(0, 20).map((cluster) => `${cluster.name} (${cluster.uid})`);

@@ -299,21 +299,16 @@ export type GroupBy =
     | { readonly by: 'namespace' | 'type' | 'automation' | 'indicator' }
     | { readonly by: 'label'; readonly key: string };
 
-export interface WorkloadTotals {
-    readonly [key: string]: number;
-    readonly cost_30d: number;
-    readonly wasted_30d: number;
-    readonly potential_savings_30d: number;
-}
+export type WorkloadTotals = { readonly cost_30d: number; readonly wasted_30d: number; readonly potential_savings_30d: number };
 
-export interface WorkloadGroup {
+export type WorkloadGroup = {
     readonly key: string;
     readonly workloads: number;
     readonly at_risk: number;
     readonly wasteful: number;
     readonly totals: WorkloadTotals;
     readonly missing: JsonObject | undefined;
-}
+};
 
 /* Pure reductions. Unit-tested directly against fixture snapshots. */
 
@@ -753,7 +748,7 @@ const summarizeWorkloads = listTool({
             },
             key: 'groups',
             fetched: { value: paginate(groups, page), fetchedAtMs: fetched.fetchedAtMs },
-            row: (group) => ({ ...group, totals: { ...group.totals } }),
+            row: (group) => group,
         });
     },
 });

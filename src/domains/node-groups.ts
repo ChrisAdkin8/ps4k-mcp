@@ -5,8 +5,8 @@
  */
 import * as z from 'zod/v4';
 
-import { compact, type JsonObject, type JsonValue, round } from '../json.js';
-import { bodyOf, CAMEL_QUERY, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
+import { compact, type JsonObject, round } from '../json.js';
+import { bodyOf, CAMEL_QUERY, jsonDocument, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { clusterArg, resolveCluster } from './clusters.js';
 
@@ -99,7 +99,7 @@ export const endpoints = {
         method: 'GET',
         path: '/clusters/{clusterUid}/node-groups/{nodeGroupName}',
         query: shape<{ period?: IsoPeriod; recommendationLimit?: number }>(),
-        parse: bodyOf(z.looseObject({ data: z.looseObject({ id: z.string() }), meta: metaSchema.nullish().catch(null) })),
+        parse: bodyOf(z.looseObject({ data: z.looseObject({ id: z.string() }).and(jsonDocument), meta: metaSchema.nullish().catch(null) })),
     }),
 };
 
@@ -205,7 +205,7 @@ const getNodeGroup = readTool({
         const { data, meta } = fetched.value;
         return record(
             { cluster, period: args.period ?? '30d', timeframe: meta?.timeframe, pricing_source: meta?.pricingSource },
-            { from: fetched, shed: ['labels', 'nodeTypes'], received: data as unknown as Record<string, JsonValue>, identity: ['cluster', 'period', 'id'] },
+            { from: fetched, shed: ['labels', 'nodeTypes'], received: data, identity: ['cluster', 'period', 'id'] },
         );
     },
 });

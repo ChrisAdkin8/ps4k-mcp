@@ -1,9 +1,7 @@
 /** JSON as the model receives it. Tool outputs are built from these, so nothing unserializable can reach a result. */
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | JsonObject;
 
-export interface JsonObject {
-    readonly [key: string]: JsonValue | undefined;
-}
+export type JsonObject = { readonly [key: string]: JsonValue | undefined };
 
 function isAbsent(value: JsonValue | undefined): value is null | undefined {
     return value === undefined || value === null;

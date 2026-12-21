@@ -4,10 +4,10 @@
 import * as z from 'zod/v4';
 
 import { fail, ToolError } from '../failure.js';
-import { compact, type JsonObject, type JsonValue } from '../json.js';
+import { compact, type JsonObject } from '../json.js';
 import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
-import { dataOf, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
+import { dataOf, jsonDocument, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { type ScopedCluster, scopeClusters, unresolvedClusters } from './clusters.js';
 
@@ -150,7 +150,7 @@ export const endpoints = {
         parse: dataOf(z.record(z.string(), z.array(z.unknown()).catch([]))),
     }),
     listRules: read({ method: 'GET', path: '/alerts/rules', parse: dataOf(z.array(ruleInfoSchema)) }),
-    getRule: read({ method: 'GET', path: '/alerts/rules/{id}', parse: dataOf(z.looseObject({ name: z.string() }).transform((rule) => rule as unknown as Record<string, JsonValue>)) }),
+    getRule: read({ method: 'GET', path: '/alerts/rules/{id}', parse: dataOf(z.looseObject({ name: z.string() }).and(jsonDocument)) }),
 };
 
 const VALUE_ENUMS: Partial<Record<FilterField, readonly [string, ...string[]]>> = {
@@ -230,8 +230,8 @@ const listAlerts = listTool({
     }),
     limit: { default: 25, max: 200 },
     async run(args, page, { ps }) {
-        const included = args.filters as FilterSet | undefined;
-        const excluded = args.exclude as FilterSet | undefined;
+        const included = args.filters;
+        const excluded = args.exclude;
         const both = [...FILTER_FIELDS, 'acknowledged' as const].filter((field) => included?.[field] !== undefined && excluded?.[field] !== undefined);
         if (both.length > 0) {
             return fail({ kind: 'usage', message: `${both.join(', ')} appears in both filters and exclude. Keep each field in one of them.` });
@@ -282,7 +282,7 @@ const listFilterValues = listTool({
     limit: { default: 50, max: 500 },
     async run(args, page, { ps }) {
         const wireField = WIRE_FIELD[args.field];
-        const selected = await withClusterUids(ps, args.filters as FilterSet | undefined);
+        const selected = await withClusterUids(ps, args.filters);
         const fetched = await ps.read(endpoints.alertFacets, {
             body: {
                 selected: toWireFilters(selected.filters),

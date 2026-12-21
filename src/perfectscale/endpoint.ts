@@ -190,6 +190,12 @@ export const money = z
     })
     .pipe(z.number().refine(Number.isFinite));
 
+/**
+ * A document passed through to the model as received. Every value in it is JSON, so it reaches a
+ * result without a cast. Intersect it with a `z.looseObject` of the fields the server needs.
+ */
+export const jsonDocument = z.record(z.string(), z.json());
+
 /** A list whose malformed elements are dropped rather than failing the whole response. Reports how many were dropped. */
 export function lenientArray<S extends z.ZodType>(item: S) {
     return z.array(z.unknown()).transform((values) => {
