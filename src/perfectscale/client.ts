@@ -2,7 +2,7 @@
  * The PerfectScale client. The deep module of this server.
  *
  * Public surface: `read`, `readPage`, `write`, `forCall`, `budget`.
- * Hidden behind it: the access-token lifecycle, the 10 requests per minute budget, the response
+ * Hidden behind it: the access-token lifecycle, the per-minute request budget, the response
  * cache and in-flight de-duplication, URL and body construction for three paging dialects,
  * timeouts, the three error-body dialects, and registering every token with the redactor.
  *

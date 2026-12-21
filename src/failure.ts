@@ -7,6 +7,7 @@
  * raw. Only `detail` strings from the documented error shapes are quoted, and they are scrubbed
  * before they are cut, because a cut through a secret leaves a part the redactor cannot match.
  */
+import { DEFAULT_LIMIT } from './perfectscale/rate.js';
 
 export type Failure =
     /** The auth endpoint refused the configured credentials, or a fresh token was refused. */
@@ -181,7 +182,7 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
                     ? 'Nothing was sent.'
                     : `This call stopped after ${plural(context.requestsSent, 'request')}, and its next one was not sent.`;
             return (
-                'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). ' +
+                `PerfectScale rate limit reached (${DEFAULT_LIMIT} requests per minute, shared by every tool on this server). ` +
                 `The next request is possible in ${plural(failure.retryInSeconds, 'second')}. ${sent} ${stillCached}`
             );
         }

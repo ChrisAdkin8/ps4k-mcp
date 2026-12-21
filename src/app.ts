@@ -15,6 +15,7 @@ import { allTools, selectTools } from './domains/index.js';
 import { type Logger, type Redactor, sdkLogger } from './log.js';
 import { decodeCursor, fingerprint } from './paging.js';
 import { type Clock, PerfectScale } from './perfectscale/client.js';
+import { DEFAULT_LIMIT } from './perfectscale/rate.js';
 import { renderFailure, renderOutput } from './tooling/render.js';
 import type { Tool } from './tooling/tool.js';
 
@@ -30,7 +31,7 @@ export function instructionsFor(policy: Pick<Policy, 'cacheTtlMs'>): string {
     return [
         'PerfectScale for Kubernetes: cost, waste, resilience and automation data per cluster.',
         'Start with ps_list_clusters. Every cluster argument takes a cluster name or UID.',
-        `PerfectScale allows 10 API requests per minute for this whole server. ${describeCache(policy.cacheTtlMs / 1000)}, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.`,
+        `PerfectScale allows ${DEFAULT_LIMIT} API requests per minute for this whole server. ${describeCache(policy.cacheTtlMs / 1000)}, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.`,
         'Prefer filters and sort_by over paging through everything. To continue a list, pass next_cursor as cursor and keep every other argument unchanged.',
         'Money is USD.',
     ].join('\n');
