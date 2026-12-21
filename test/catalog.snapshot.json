@@ -180,5 +180,40 @@
       "cursor"
     ],
     "required": []
+  },
+  {
+    "name": "ps_realized_savings_summary",
+    "title": "Realized savings summary",
+    "description": "Cost that PerfectScale automation saved over a date range, for the whole tenant or narrowed to a cluster, namespace or workload. Counts automated changes only. Amounts are USD.",
+    "arguments": [
+      "start_date",
+      "end_date",
+      "cluster",
+      "namespace",
+      "workload_id"
+    ],
+    "required": []
+  },
+  {
+    "name": "ps_realized_savings_breakdown",
+    "title": "Realized savings breakdown",
+    "description": "Realized savings per cluster, per namespace of a cluster, or per workload of a namespace, sorted. Use it to find where automation saved the most.",
+    "arguments": [
+      "start_date",
+      "end_date",
+      "group_by",
+      "cluster",
+      "namespace",
+      "only",
+      "pricing_source",
+      "workload_type",
+      "sort_by",
+      "order",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "group_by"
+    ]
   }
 ]

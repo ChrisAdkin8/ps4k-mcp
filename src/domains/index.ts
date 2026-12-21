@@ -11,6 +11,7 @@ import type { Tool } from '../tooling/tool.js';
 import * as automation from './automation.js';
 import * as clusters from './clusters.js';
 import * as nodeGroups from './node-groups.js';
+import * as savings from './savings.js';
 import * as unevictable from './unevictable.js';
 import * as workloads from './workloads.js';
 
@@ -20,7 +21,7 @@ interface Domain {
 }
 
 /** Order is the order of `tools/list` and of the README table. */
-const domains: readonly Domain[] = [clusters, workloads, nodeGroups, unevictable, automation];
+const domains: readonly Domain[] = [clusters, workloads, nodeGroups, unevictable, automation, savings];
 
 export const allTools: readonly Tool[] = domains.flatMap((domain) => domain.tools);
 
