@@ -96,18 +96,14 @@ export function encodeCursor(print: string, anchor: PageAnchor): Cursor {
 const STALE_CURSOR =
     'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.';
 
-/** Added for a tool whose `resolve` fills in a date range that ends today, the only clock-dependent default there is. */
-const MOVED_DEFAULT =
-    'A cursor from a call without start_date and end_date also stops working when the default date range moves at midnight UTC, unless the call passes the range its result showed.';
-
 /**
  * `undefined` decodes to `FIRST`. A malformed cursor, or one whose fingerprint differs from
  * `print`, fails with kind `usage` and text that tells the model to drop `cursor` or restore
- * the original arguments. `clockDefaults` says the tool filled in a default that depends on the
- * clock, so the text also names that way for a cursor to expire.
+ * the original arguments. `note` is a sentence the tool adds to that text, about a way for its
+ * cursor to stop working while the arguments stay the same.
  */
-export function decodeCursor(cursor: string | undefined, print: string, clockDefaults = false): PageAnchor {
-    const stale = clockDefaults ? `${STALE_CURSOR} ${MOVED_DEFAULT}` : STALE_CURSOR;
+export function decodeCursor(cursor: string | undefined, print: string, note?: string): PageAnchor {
+    const stale = note === undefined ? STALE_CURSOR : `${STALE_CURSOR} ${note}`;
     if (cursor === undefined || cursor === '') return FIRST;
     let payload: unknown;
     try {

@@ -135,12 +135,17 @@ export function listTool<Filters extends z.ZodObject>(spec: {
     readonly description: string;
     readonly filters: Filters;
     readonly limit: { readonly default: number; readonly max: number };
-    /**
-     * Fills in arguments whose default depends on the clock, such as a date range that ends
-     * today. A cursor then belongs to the resolved arguments, so it cannot continue a list
-     * under a default that has moved on since.
-     */
-    readonly resolve?: (args: z.output<Filters>, nowMs: number) => z.output<Filters>;
+    /** For a tool with an argument whose default depends on the clock, such as a date range that ends today. */
+    readonly clockDefaults?: {
+        /**
+         * The arguments with every such default filled in. A cursor belongs to the result, so it
+         * cannot continue a list under a default that has moved on since. The default must be
+         * coarse, a date and not an instant, or a cursor would stop working at once.
+         */
+        readonly resolve: (args: z.output<Filters>, nowMs: number) => z.output<Filters>;
+        /** What the refusal of a cursor adds when the call relied on such a default: when the default moves, and how a call holds it still. */
+        readonly cursorNote: string;
+    };
     readonly run: (args: z.output<Filters>, page: PageRequest, env: ReadEnv) => Promise<Rows>;
 }): Tool {
     const { default: fallback, max } = spec.limit;
@@ -160,9 +165,12 @@ export function listTool<Filters extends z.ZodObject>(spec: {
         async invoke(args, env) {
             // `input` is `filters` with `limit` and `cursor` added above, and the SDK validated `args` against it.
             const given = args as z.output<Filters> & { readonly limit: number; readonly cursor?: string };
-            const resolved = spec.resolve?.(given, env.now()) ?? given;
+            const defaults = spec.clockDefaults;
+            const resolved = defaults?.resolve(given, env.now()) ?? given;
             const print = fingerprint(spec.name, resolved);
-            const at = decodeCursor(given.cursor, print, spec.resolve !== undefined);
+            // The call relied on a default when filling it in made another query of the arguments.
+            const note = defaults !== undefined && fingerprint(spec.name, given) !== print ? defaults.cursorNote : undefined;
+            const at = decodeCursor(given.cursor, print, note);
             return { ...(await spec.run(resolved, { limit: given.limit, at }, env)), print };
         },
     };

@@ -319,9 +319,13 @@ const breakdown = listTool({
         order: order.default('desc'),
     }),
     limit: { default: 25, max: 200 },
-    resolve(args, nowMs) {
-        const range = resolveRange(args, nowMs);
-        return { ...args, start_date: range.startDate, end_date: range.endDate };
+    clockDefaults: {
+        resolve(args, nowMs) {
+            const range = resolveRange(args, nowMs);
+            return { ...args, start_date: range.startDate, end_date: range.endDate };
+        },
+        cursorNote:
+            'A cursor from a call without start_date and end_date also stops working when the default date range moves at midnight UTC, unless the call passes the range its result showed.',
     },
     async run(args, page, { ps, now }) {
         const range = resolveRange(args, now());
