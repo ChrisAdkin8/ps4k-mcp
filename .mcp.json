@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "perfectscale": {
+      "command": "node",
+      "args": ["dist/main.js"],
+      "env": {
+        "PERFECTSCALE_CLIENT_ID": "${PERFECTSCALE_CLIENT_ID}",
+        "PERFECTSCALE_CLIENT_SECRET": "${PERFECTSCALE_CLIENT_SECRET}"
+      }
+    }
+  }
+}
