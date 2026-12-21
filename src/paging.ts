@@ -22,7 +22,7 @@ export interface PageAnchor {
 
 export const FIRST: PageAnchor = { token: null, offset: 0 };
 
-/** What a list tool is asked for, after the cursor string has been decoded at the MCP boundary. */
+/** What the `run` of a list tool is asked for, after `listTool` has decoded the cursor string. */
 export interface PageRequest {
     readonly limit: number;
     readonly at: PageAnchor;

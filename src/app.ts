@@ -4,8 +4,8 @@
  * calls. Over stdio the factory runs once per connection. Over HTTP it runs once per request.
  * It only registers tools on a fresh `McpServer` and holds no state of its own.
  *
- * This is also the MCP boundary for tool calls. The cursor is decoded here, failures become
- * `isError` text here, and every result is scrubbed here.
+ * This is also the MCP boundary for tool calls. Failures become `isError` text here, and every
+ * result is scrubbed here.
  */
 import { type CallToolResult, McpServer, type McpServerFactory } from '@modelcontextprotocol/server';
 
@@ -13,7 +13,6 @@ import type { Config, Policy } from './config.js';
 import { describeCache, type FailureContext, ToolError } from './failure.js';
 import { allTools, selectTools } from './domains/index.js';
 import { type Logger, type Redactor, sdkLogger } from './log.js';
-import { decodeCursor, fingerprint } from './paging.js';
 import { type Clock, PerfectScale } from './perfectscale/client.js';
 import { DEFAULT_LIMIT } from './perfectscale/rate.js';
 import { renderFailure, renderOutput } from './tooling/render.js';
@@ -105,19 +104,14 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
     const started = now();
     const failureContext = (): FailureContext => ({ toolName: tool.name, cacheTtlSeconds: config.policy.cacheTtlMs / 1000, requestsSent: ps.requestsSent() });
     try {
-        const resolved = tool.kind === 'list' ? tool.resolve(args, started) : args;
-        const print = fingerprint(tool.name, resolved);
-        const output =
-            tool.kind === 'list'
-                ? await tool.invoke(resolved, { limit: args.limit as number, at: decodeCursor(args.cursor as string | undefined, print, resolved !== args) }, { ps, now })
-                : await tool.invoke(args, { ps, now });
+        const output = await tool.invoke(args, { ps, now });
         deps.log('info', 'tool_call', {
             tool: tool.name,
             outcome: 'ok',
             ms: now() - started,
             ...(output.kind === 'list' ? { rows: output.rows.length } : {}),
         });
-        return renderOutput(output, { maxChars: config.policy.maxResultChars, budget: env.ps.budget(), print, scrub: deps.redactor.scrub });
+        return renderOutput(output, { maxChars: config.policy.maxResultChars, budget: env.ps.budget(), scrub: deps.redactor.scrub });
     } catch (error) {
         if (error instanceof ToolError) {
             deps.log('info', 'tool_call', { tool: tool.name, outcome: error.failure.kind, ms: now() - started });

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { decodeCursor, FIRST } from '../src/paging.js';
 import { renderFailure, renderOutput } from '../src/tooling/render.js';
 
-const ENV = { maxChars: 24_000, budget: { remaining: 7, resets_in_s: 52 }, print: 'print-1', scrub: (text: string) => text.replaceAll('s3cret', '[redacted]') };
+const ENV = { maxChars: 24_000, budget: { remaining: 7, resets_in_s: 52 }, scrub: (text: string) => text.replaceAll('s3cret', '[redacted]') };
 const AS_OF = Date.parse('2026-12-21T10:42:07.123Z');
 
 function textOf(result: ReturnType<typeof renderOutput>): string {
@@ -75,7 +75,7 @@ test('a dotted identity key keeps its parent and lets the other keys of the pare
 
 test('a list over the budget is trimmed and its cursor resumes at the first row not shown', () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({ id: `row-${i}`, pad: 'z'.repeat(80) }));
-    const output = { kind: 'list' as const, head: { cluster: { uid: 'c1' } }, key: 'items', rows, total: 25, at: { token: 'p1', offset: 0 }, after: { token: 'p2', offset: 0 }, asOfMs: AS_OF };
+    const output = { kind: 'list' as const, head: { cluster: { uid: 'c1' } }, key: 'items', rows, total: 25, at: { token: 'p1', offset: 0 }, after: { token: 'p2', offset: 0 }, asOfMs: AS_OF, print: 'print-1' };
 
     const full = JSON.parse(textOf(renderOutput(output, ENV))) as Record<string, unknown>;
     assert.equal(full.returned, 10);
@@ -94,7 +94,7 @@ test('a list over the budget is trimmed and its cursor resumes at the first row 
 
 test('a list is cut where the rendered document stops fitting, and a list that fits exactly is not cut', () => {
     const rows = Array.from({ length: 10 }, (_, i) => ({ id: `row-${i}`, pad: 'z'.repeat(80) }));
-    const output = { kind: 'list' as const, head: { cluster: { uid: 'c1' } }, key: 'items', rows, total: 25, at: { token: 'p1', offset: 0 }, after: { token: 'p2', offset: 0 }, asOfMs: AS_OF };
+    const output = { kind: 'list' as const, head: { cluster: { uid: 'c1' } }, key: 'items', rows, total: 25, at: { token: 'p1', offset: 0 }, after: { token: 'p2', offset: 0 }, asOfMs: AS_OF, print: 'print-1' };
     const render = (maxChars: number): { length: number; returned: unknown } => {
         const text = textOf(renderOutput(output, { ...ENV, maxChars }));
         return { length: text.length, returned: (JSON.parse(text) as Record<string, unknown>).returned };
@@ -110,7 +110,7 @@ test('a list is cut where the rendered document stops fitting, and a list that f
 });
 
 test('the last page has no cursor and every result is scrubbed', () => {
-    const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ id: 's3cret' }], total: null, at: FIRST, after: null, asOfMs: null };
+    const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ id: 's3cret' }], total: null, at: FIRST, after: null, asOfMs: null, print: 'print-1' };
     assert.equal(textOf(renderOutput(output, ENV)), '{"items":[{"id":"[redacted]"}],"returned":1,"meta":{"api_budget":{"remaining":7,"resets_in_s":52}}}');
     assert.deepEqual(renderFailure({ kind: 'usage', message: 'bad s3cret' }, { toolName: 'ps_x', cacheTtlSeconds: 300, requestsSent: 0 }, ENV.scrub), {
         content: [{ type: 'text', text: 'bad [redacted]' }],
@@ -119,7 +119,7 @@ test('the last page has no cursor and every result is scrubbed', () => {
 });
 
 test('a list always delivers one row, however small the budget, so paging advances', () => {
-    const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ a: 'x'.repeat(500) }, { b: 1 }], total: null, at: FIRST, after: null, asOfMs: null };
+    const output = { kind: 'list' as const, head: {}, key: 'items', rows: [{ a: 'x'.repeat(500) }, { b: 1 }], total: null, at: FIRST, after: null, asOfMs: null, print: 'print-1' };
     const result = JSON.parse(textOf(renderOutput(output, { ...ENV, maxChars: 10 }))) as Record<string, unknown>;
     assert.deepEqual([result.items, result.returned], [[{ a: 'x'.repeat(500) }], 1]);
     assert.deepEqual(decodeCursor(result.next_cursor as string, 'print-1'), { token: null, offset: 1 });

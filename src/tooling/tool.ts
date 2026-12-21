@@ -1,13 +1,14 @@
 /**
  * What a tool is. Domain files build tools with `readTool`, `listTool` and `destructiveTool`
- * and return a `RecordOutput` or a `ListOutput`. They never touch the MCP SDK, cursors, the
- * size budget, error text or redaction. `app.ts` supplies all of that around `invoke`.
+ * and return a `RecordOutput` or the rows of a list. They never touch the MCP SDK, cursors, the
+ * size budget, error text or redaction. `listTool` handles the cursor, and `app.ts` supplies the
+ * rest around `invoke`.
  */
 import type { ToolAnnotations } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 
 import { dropAbsent, type JsonObject } from '../json.js';
-import { type Page, type PageAnchor, type PageRequest, paginate } from '../paging.js';
+import { decodeCursor, fingerprint, type Page, type PageAnchor, type PageRequest, paginate } from '../paging.js';
 import type { Fetched, PsReader, PsWriter } from '../perfectscale/client.js';
 
 /** The prefix keeps names unambiguous in hosts that do not namespace tools by server. */
@@ -45,7 +46,7 @@ export interface RecordOutput {
     readonly asOfMs: number | null;
 }
 
-/** Rows plus the position they came from. The renderer decides how many rows fit and derives `next_cursor`. */
+/** Rows, the position they came from, and the call they answer. The renderer decides how many rows fit and derives `next_cursor`. */
 export interface ListOutput {
     readonly kind: 'list';
     /** Context printed before the rows: the resolved cluster, the period, totals over everything that matched. */
@@ -57,11 +58,16 @@ export interface ListOutput {
     readonly at: PageAnchor;
     readonly after: PageAnchor | null;
     readonly asOfMs: number | null;
+    /** Fingerprint of the call these rows answer. `next_cursor` carries it. */
+    readonly print: string;
 }
+
+/** What the `run` of a list tool returns. `listTool` adds the fingerprint of the call. */
+export type Rows = Omit<ListOutput, 'print'>;
 
 export type ToolOutput = RecordOutput | ListOutput;
 
-interface ToolMeta {
+export interface Tool {
     readonly name: ToolName;
     readonly title: string;
     /** First sentence is the one-liner in the README table. */
@@ -71,21 +77,9 @@ interface ToolMeta {
     readonly input: z.ZodObject;
     /** Built by the constructors from `access` and what a destructive tool declares, so a hint cannot disagree with what the tool is allowed to do. */
     readonly annotations: ToolAnnotations;
+    /** `args` were validated against `input` by the SDK before `invoke` runs. */
+    readonly invoke: (args: Readonly<Record<string, unknown>>, env: WriteEnv) => Promise<ToolOutput>;
 }
-
-/** `args` were validated against `input` by the SDK before `invoke` runs. */
-export type Tool =
-    | (ToolMeta & {
-          readonly kind: 'record';
-          readonly invoke: (args: Readonly<Record<string, unknown>>, env: WriteEnv) => Promise<RecordOutput>;
-      })
-    | (ToolMeta & {
-          readonly kind: 'list';
-          readonly access: 'read';
-          /** The arguments with every clock-dependent default filled in. The cursor fingerprint covers the result, and `invoke` receives it. */
-          readonly resolve: (args: Readonly<Record<string, unknown>>, nowMs: number) => Readonly<Record<string, unknown>>;
-          readonly invoke: (args: Readonly<Record<string, unknown>>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
-      });
 
 interface ToolSpec<Input extends z.ZodObject> {
     readonly name: ToolName;
@@ -120,7 +114,6 @@ export function readTool<Input extends z.ZodObject>(
     spec: ToolSpec<Input> & { readonly run: (args: z.output<Input>, env: ReadEnv) => Promise<RecordOutput> },
 ): Tool {
     return {
-        kind: 'record',
         name: spec.name,
         title: spec.title,
         description: spec.description,
@@ -133,7 +126,8 @@ export function readTool<Input extends z.ZodObject>(
 
 /**
  * A tool that returns rows. `limit` and `cursor` are added to `filters` here, so every list
- * tool spells and documents them identically and no tool can forget them.
+ * tool spells and documents them identically and no tool can forget them. The cursor is decoded
+ * here too, against the fingerprint of the call, and `run` receives the position it names.
  */
 export function listTool<Filters extends z.ZodObject>(spec: {
     readonly name: ToolName;
@@ -147,7 +141,7 @@ export function listTool<Filters extends z.ZodObject>(spec: {
      * under a default that has moved on since.
      */
     readonly resolve?: (args: z.output<Filters>, nowMs: number) => z.output<Filters>;
-    readonly run: (args: z.output<Filters>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
+    readonly run: (args: z.output<Filters>, page: PageRequest, env: ReadEnv) => Promise<Rows>;
 }): Tool {
     const { default: fallback, max } = spec.limit;
     const input = closed(
@@ -157,15 +151,20 @@ export function listTool<Filters extends z.ZodObject>(spec: {
         }),
     );
     return {
-        kind: 'list',
         name: spec.name,
         title: spec.title,
         description: spec.description,
         access: 'read',
         input,
         annotations: READ_ONLY,
-        resolve: (args, nowMs) => spec.resolve?.(args as z.output<Filters>, nowMs) ?? args,
-        invoke: (args, page, env) => spec.run(args as z.output<Filters>, page, env),
+        async invoke(args, env) {
+            // `input` is `filters` with `limit` and `cursor` added above, and the SDK validated `args` against it.
+            const given = args as z.output<Filters> & { readonly limit: number; readonly cursor?: string };
+            const resolved = spec.resolve?.(given, env.now()) ?? given;
+            const print = fingerprint(spec.name, resolved);
+            const at = decodeCursor(given.cursor, print, spec.resolve !== undefined);
+            return { ...(await spec.run(resolved, { limit: given.limit, at }, env)), print };
+        },
     };
 }
 
@@ -178,7 +177,6 @@ export function destructiveTool<Input extends z.ZodObject>(
     },
 ): Tool {
     return {
-        kind: 'record',
         name: spec.name,
         title: spec.title,
         description: spec.description,
@@ -218,13 +216,13 @@ export function unpaged<T>(items: readonly T[], page: PageRequest, from: Fetched
     return { value: paginate(items, page), fetchedAtMs: from.fetchedAtMs };
 }
 
-/** Build a `ListOutput` from a fetched page: project each item, carry total, anchors and fetch time. */
+/** Build the rows of a list from a fetched page: project each item, carry total, anchors and fetch time. */
 export function rows<T>(spec: {
     readonly head: JsonObject;
     readonly key: string;
     readonly fetched: Fetched<Page<T>>;
     readonly row: (item: T) => JsonObject;
-}): ListOutput {
+}): Rows {
     const { value, fetchedAtMs } = spec.fetched;
     return {
         kind: 'list',

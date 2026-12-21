@@ -17,8 +17,6 @@ export interface RenderEnv {
     /** PS4K_MCP_MAX_RESULT_CHARS. */
     readonly maxChars: number;
     readonly budget: BudgetView;
-    /** Fingerprint of this call, for `next_cursor`. */
-    readonly print: string;
     readonly scrub: (text: string) => string;
 }
 
@@ -65,7 +63,7 @@ export function renderOutput(output: ToolOutput, env: RenderEnv): CallToolResult
             ...total,
             [output.key]: output.rows.slice(0, shown),
             returned: shown,
-            ...(next === null ? {} : { next_cursor: encodeCursor(env.print, next) }),
+            ...(next === null ? {} : { next_cursor: encodeCursor(output.print, next) }),
             ...(shown < output.rows.length ? { note: TRIMMED_NOTE } : {}),
             meta,
         });
