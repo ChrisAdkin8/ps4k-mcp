@@ -8,7 +8,7 @@ import { createLogger, createRedactor } from '../src/log.js';
 import { FIRST } from '../src/paging.js';
 import { PerfectScale } from '../src/perfectscale/client.js';
 import { CAMEL_QUERY, dataOf, noBody, paged, pageOf, read, shape, SNAKE_BODY, write } from '../src/perfectscale/endpoint.js';
-import { createTestClock, FakePerfectScale } from './fake-perfectscale.js';
+import { createTestClock, FakePerfectScale, type FakeRateHeaders } from './fake-perfectscale.js';
 
 const SECRET = 'client-secret-for-client-tests';
 const POLICY: Policy = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 };
@@ -33,9 +33,23 @@ const nodeGroups = paged({
 });
 const remove = write({ method: 'DELETE', path: '/clusters/{cluster_uid}', parse: noBody });
 
-function setup(options: { policy?: Partial<Policy>; tokenTtlSeconds?: number } = {}) {
+interface GatewayOptions {
+    readonly rateHeaders?: FakeRateHeaders;
+    readonly windowAnchorMs?: number;
+    readonly limitPerMinute?: number;
+}
+
+/** The test clock starts at 10:42:07, so a gateway whose windows follow the wall-clock minute ends its first one 53 s later. */
+const WALL_CLOCK_MINUTE = Date.parse('2026-12-21T10:42:00Z');
+
+function setup(options: { policy?: Partial<Policy>; tokenTtlSeconds?: number; gateway?: GatewayOptions } = {}) {
     const clock = createTestClock();
-    const fake = new FakePerfectScale({ clock, credentials: { clientId: 'id', clientSecret: SECRET }, tokenTtlSeconds: options.tokenTtlSeconds ?? 3600 });
+    const fake = new FakePerfectScale({
+        clock,
+        credentials: { clientId: 'id', clientSecret: SECRET },
+        tokenTtlSeconds: options.tokenTtlSeconds ?? 3600,
+        ...options.gateway,
+    });
     const logLines: string[] = [];
     const redactor = createRedactor([new Secret(SECRET)]);
     const ps = new PerfectScale({
@@ -59,6 +73,22 @@ async function failureOf(promise: Promise<unknown>): Promise<Failure> {
         throw error;
     }
     return assert.fail('expected a ToolError');
+}
+
+/** `ok`, or the kind of the failure. */
+async function outcomeOf(promise: Promise<unknown>): Promise<string> {
+    try {
+        await promise;
+        return 'ok';
+    } catch (error) {
+        if (error instanceof ToolError) return error.failure.kind;
+        throw error;
+    }
+}
+
+/** Lets requests that were started reach the fake, and delivered answers reach the client. */
+function settle(): Promise<void> {
+    return new Promise((resolve) => setImmediate(resolve));
 }
 
 test('concurrent calls share one auth request and identical reads share one upstream request', async () => {
@@ -163,6 +193,102 @@ test('a 429 from upstream is honoured: a short Retry-After is waited out once, a
     fake.failNext('GET /clusters/{cluster_uid}', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '120' } });
     assert.deepEqual(await failureOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} })), { kind: 'rate_limited', retryInSeconds: 120 });
     assert.equal(fake.count('GET /clusters/{cluster_uid}'), 1);
+});
+
+test('a count taken from the gateway leaves room for the requests still in flight', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'delta' } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    await ps.read(summary, {});
+    fake.holdNext(8);
+    const inFlight = Array.from({ length: 8 }, (_, i) => outcomeOf(distinct(`first-${i}`)));
+    await settle();
+    assert.equal(fake.requests.length, 10);
+
+    clock.advance(3_000);
+    fake.release(1);
+    await settle();
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
+
+    const more = await Promise.all(Array.from({ length: 8 }, (_, i) => outcomeOf(distinct(`second-${i}`))));
+    assert.deepEqual(more, Array.from({ length: 8 }, () => 'rate_limited'));
+    assert.equal(fake.requests.length, 10, 'the gateway saw its limit of 10 and nothing more');
+    fake.release();
+    assert.deepEqual(await Promise.all(inFlight), Array.from({ length: 8 }, () => 'ok'));
+});
+
+test('one call waits at most the configured time in total, across the window wait and a 429 wait', async () => {
+    const { clock, fake, ps } = setup();
+    for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    clock.advance(31_000);
+    fake.failNext('GET /alerts/summary', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '29' } });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'rate_limited', retryInSeconds: 29 });
+    assert.deepEqual(clock.sleeps, [29_250]);
+    assert.equal(fake.count('GET /alerts/summary'), 1);
+});
+
+test('a late answer from the previous window that carries only a count does not close the current window', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'count' } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    for (let i = 0; i < 8; i++) await distinct(String(i));
+    fake.holdNext(1);
+    const late = distinct('late');
+    await settle();
+    assert.equal(fake.requests.length, 10);
+
+    clock.advance(61_000);
+    await ps.read(summary, {});
+    fake.release();
+    await late;
+    assert.deepEqual(ps.budget(), { remaining: 8, resets_in_s: 60 });
+    await distinct('next');
+    assert.deepEqual(clock.sleeps, []);
+    assert.equal(fake.requests.length, 12);
+});
+
+test('a 429 without Retry-After or rate headers closes the budget for 60 seconds', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'none', limitPerMinute: 3 } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    await ps.read(summary, {});
+    await distinct('a');
+    assert.deepEqual(await failureOf(distinct('b')), { kind: 'rate_limited', retryInSeconds: 60 });
+    assert.equal(fake.requests.length, 4);
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
+
+    assert.deepEqual(await failureOf(distinct('c')), { kind: 'rate_limited', retryInSeconds: 61 });
+    assert.equal(fake.requests.length, 4, 'the second call sent nothing');
+
+    clock.advance(60_000);
+    assert.equal((await distinct('c')).value.name, 'prod');
+    assert.deepEqual(clock.sleeps, []);
+    assert.equal(fake.requests.length, 5);
+});
+
+test('the client follows the gateway window when the gateway names its reset', async () => {
+    const { clock, fake, ps } = setup({ gateway: { windowAnchorMs: WALL_CLOCK_MINUTE } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    for (let i = 0; i < 9; i++) await distinct(String(i));
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 53 });
+
+    clock.advance(53_000);
+    await distinct('next');
+    assert.deepEqual(clock.sleeps, []);
+    assert.deepEqual(ps.budget(), { remaining: 9, resets_in_s: 60 });
+    assert.equal(fake.requests.length, 11);
+});
+
+test('a gateway with its own window and no rate headers refuses a burst across its boundary once, and the client then holds back', async () => {
+    const { clock, fake, ps } = setup({ gateway: { rateHeaders: 'none', windowAnchorMs: WALL_CLOCK_MINUTE } });
+    const distinct = (name: string) => ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } });
+    await ps.read(summary, {});
+    clock.advance(54_000);
+    for (let i = 0; i < 8; i++) await distinct(`first-${i}`);
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 6 });
+
+    clock.advance(6_000);
+    const outcomes: string[] = [];
+    for (let i = 0; i < 5; i++) outcomes.push(await outcomeOf(distinct(`second-${i}`)));
+    assert.deepEqual(outcomes, ['ok', 'ok', 'rate_limited', 'rate_limited', 'rate_limited']);
+    assert.equal(fake.requests.length, 13, 'ten in the first client window, then two accepted and one refused by the gateway');
 });
 
 test('a 5xx is not retried and is not cached', async () => {

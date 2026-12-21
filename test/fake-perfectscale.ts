@@ -6,6 +6,10 @@
  * expiry, the 10 requests per minute window with its headers and its 429, the three paging
  * dialects, and the unevictable `202` through `failNext`.
  *
+ * Its rate-limiting gateway can also disagree with the client. `windowAnchorMs` gives it windows
+ * of its own, `rateHeaders` chooses what it says about them, and `holdNext` keeps answers back so
+ * that requests stay in flight.
+ *
  * It also enforces `spec/operations.json`. A request whose `METHOD path`, query parameter or body
  * key the vendored spec does not declare is recorded in `violations`, and the harness fails the
  * test that sent it. Every behaviour test is therefore also a contract test on names.
@@ -37,6 +41,15 @@ export interface FakeFault {
     readonly body: unknown;
     readonly headers?: Readonly<Record<string, string>>;
 }
+
+/**
+ * What the gateway says about its rate window.
+ * - `epoch`: `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` as UTC epoch seconds, which is what the docs describe.
+ * - `delta`: the same headers, with `RateLimit-Reset` as the seconds left in the window, which is what the IETF draft and Kong send.
+ * - `count`: only `X-RateLimit-Limit-Minute` and `X-RateLimit-Remaining-Minute`, so the client never learns when the window ends.
+ * - `none`: no rate header at all, and a 429 without `Retry-After`.
+ */
+export type FakeRateHeaders = 'epoch' | 'delta' | 'count' | 'none';
 
 type BodyKeys = Readonly<Record<string, Readonly<Record<string, null>> | null>>;
 
@@ -99,6 +112,10 @@ export class FakePerfectScale {
     readonly #tokens = new Map<string, number>();
     readonly #faults = new Map<string, FakeFault[]>();
     readonly #cuts = new Map<string, number>();
+    readonly #rateHeaderMode: FakeRateHeaders;
+    readonly #windowAnchorMs: number | null;
+    readonly #held: (() => void)[] = [];
+    #holdNext = 0;
     readonly #collections = new Map<string, { rows: readonly unknown[]; meta: Readonly<Record<string, unknown>> }>();
     readonly #responses = new Map<string, unknown>();
     readonly #workloads = new Map<string, readonly unknown[]>();
@@ -113,18 +130,32 @@ export class FakePerfectScale {
         readonly tokenTtlSeconds?: number;
         /** Put the client secret and the Authorization header the fake received into every error body. */
         readonly echoCredentials?: boolean;
+        /** Default `epoch`. */
+        readonly rateHeaders?: FakeRateHeaders;
+        /**
+         * A clock time at which one of the gateway's 60 s windows starts. Its windows then follow
+         * the clock and not the client. Without it the first window starts at the first request,
+         * which is also where the client starts its own.
+         */
+        readonly windowAnchorMs?: number;
     }) {
         this.#clock = options.clock;
         this.#credentials = options.credentials;
         this.#limit = options.limitPerMinute ?? 10;
         this.#tokenTtlSeconds = options.tokenTtlSeconds ?? 3600;
         this.#echoCredentials = options.echoCredentials ?? false;
+        this.#rateHeaderMode = options.rateHeaders ?? 'epoch';
+        this.#windowAnchorMs = options.windowAnchorMs ?? null;
     }
 
     /** Pass as `AppDeps.fetch`. */
     readonly fetch: typeof fetch = async (input, init) => {
-        const response = await this.#answer(input, init);
+        const response = this.#answer(input, init);
         const operation = this.requests.at(-1)?.operation ?? null;
+        if (this.#holdNext > 0) {
+            this.#holdNext -= 1;
+            await new Promise<void>((resolve) => this.#held.push(resolve));
+        }
         const cuts = operation === null ? 0 : (this.#cuts.get(operation) ?? 0);
         if (operation === null || cuts === 0) return response;
         this.#cuts.set(operation, cuts - 1);
@@ -140,7 +171,8 @@ export class FakePerfectScale {
         return new Response(body, { status: response.status, headers: response.headers });
     };
 
-    readonly #answer = async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]): Promise<Response> => {
+    /** Counts the request against the gateway's window and builds the answer at once, as a gateway does on arrival. */
+    #answer(input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]): Response {
         const url = new URL(input instanceof Request ? input.url : String(input));
         const method = (init?.method ?? 'GET').toUpperCase();
         const headers = new Headers(init?.headers);
@@ -159,14 +191,20 @@ export class FakePerfectScale {
         this.#checkContract(key, operation, query, body);
 
         const now = this.#clock.now();
-        if (this.#windowStart === null || now >= this.#windowStart + WINDOW_MS) {
-            this.#windowStart = now;
+        const windowStart =
+            this.#windowAnchorMs !== null
+                ? this.#windowAnchorMs + Math.floor((now - this.#windowAnchorMs) / WINDOW_MS) * WINDOW_MS
+                : this.#windowStart === null || now >= this.#windowStart + WINDOW_MS
+                  ? now
+                  : this.#windowStart;
+        if (windowStart !== this.#windowStart) {
+            this.#windowStart = windowStart;
             this.#windowCount = 0;
         }
         this.#windowCount += 1;
         if (this.#windowCount > this.#limit) {
-            const retryAfter = Math.ceil((this.#windowStart + WINDOW_MS - now) / 1000);
-            return this.#json(429, { message: 'API rate limit exceeded' }, { 'Retry-After': String(retryAfter) });
+            const retryAfter = Math.ceil((windowStart + WINDOW_MS - now) / 1000);
+            return this.#json(429, { message: 'API rate limit exceeded' }, this.#rateHeaderMode === 'none' ? {} : { 'Retry-After': String(retryAfter) });
         }
 
         if (key === 'POST /auth/public_auth') {
@@ -190,7 +228,7 @@ export class FakePerfectScale {
                 : this.#json(fault.status, fault.body, fault.headers);
         }
         return this.#route(key, operation, paramsOf(operation.path, path), query, body, authorization);
-    };
+    }
 
     /** Seed data. Rows are plain wire-shaped objects. */
     seedClusters(clusters: readonly Record<string, unknown>[]): void {
@@ -214,6 +252,16 @@ export class FakePerfectScale {
     /** The next request to `operation` gets this response instead of data. */
     failNext(operation: string, fault: FakeFault): void {
         this.#faults.set(operation, [...(this.#faults.get(operation) ?? []), fault]);
+    }
+
+    /** Keep the next `count` answers back until `release`. Each is built when its request arrives, so its headers describe that moment. */
+    holdNext(count: number): void {
+        this.#holdNext += count;
+    }
+
+    /** Deliver held answers, oldest first. All of them without a `count`. */
+    release(count = this.#held.length): void {
+        for (const deliver of this.#held.splice(0, count)) deliver();
     }
 
     /** The next response to `operation` arrives with its headers and then loses the connection, so reading its body fails. */
@@ -309,12 +357,20 @@ export class FakePerfectScale {
     }
 
     #rateHeaders(): Record<string, string> {
-        const windowStart = this.#windowStart ?? this.#clock.now();
-        return {
-            'RateLimit-Limit': String(this.#limit),
-            'RateLimit-Remaining': String(Math.max(0, this.#limit - this.#windowCount)),
-            'RateLimit-Reset': String(Math.ceil((windowStart + WINDOW_MS) / 1000)),
-        };
+        const now = this.#clock.now();
+        const resetAtMs = (this.#windowStart ?? now) + WINDOW_MS;
+        const limit = String(this.#limit);
+        const remaining = String(Math.max(0, this.#limit - this.#windowCount));
+        switch (this.#rateHeaderMode) {
+            case 'epoch':
+                return { 'RateLimit-Limit': limit, 'RateLimit-Remaining': remaining, 'RateLimit-Reset': String(Math.ceil(resetAtMs / 1000)) };
+            case 'delta':
+                return { 'RateLimit-Limit': limit, 'RateLimit-Remaining': remaining, 'RateLimit-Reset': String(Math.ceil((resetAtMs - now) / 1000)) };
+            case 'count':
+                return { 'X-RateLimit-Limit-Minute': limit, 'X-RateLimit-Remaining-Minute': remaining };
+            case 'none':
+                return {};
+        }
     }
 
     #json(status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): Response {

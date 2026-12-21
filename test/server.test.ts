@@ -118,6 +118,22 @@ test('a short wait for the window is slept through and meta reports the budget',
     await h.close();
 });
 
+test('one tool call waits at most the configured time in total, across all of its requests', async () => {
+    const h = await connect({ policy: { ...POLICY, cacheTtlMs: 1 } });
+    h.fake.seedClusters(CLUSTERS);
+    for (let i = 0; i < 9; i++) {
+        await h.call('ps_list_clusters');
+        h.clock.advance(1);
+    }
+    h.clock.advance(40_000);
+    h.fake.failNext('GET /clusters/{cluster_uid}', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '15' } });
+    const result = await h.call('ps_get_cluster', { cluster: PROD });
+    assert.equal(result.isError, true, result.text);
+    assert.deepEqual(h.clock.sleeps, [20_241], 'the wait for the window is the only wait, because a second one of 15 s would pass 30 s in total');
+    assert.equal(h.fake.count('GET /clusters/{cluster_uid}'), 1);
+    await h.close();
+});
+
 test('a 429 from upstream is honoured', async () => {
     const h = await connect();
     h.fake.seedClusters(MANY);
