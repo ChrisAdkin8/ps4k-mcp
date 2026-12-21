@@ -126,6 +126,24 @@ test('the token is refreshed before it expires', async () => {
     assert.equal(fake.count('POST /auth/public_auth'), 2);
 });
 
+test('the redactor drops a replaced access token once it has expired, and keeps one that can still authenticate', async () => {
+    const { clock, fake, ps, redactor } = setup({ tokenTtlSeconds: 600, policy: { cacheTtlMs: 1 } });
+    const tokens = (): string[] =>
+        fake.requests.filter((request) => request.operation === 'GET /alerts/summary').map((request) => request.authorization?.slice('Bearer '.length) ?? '');
+    await ps.read(summary, {});
+    clock.advance(571_000);
+    await ps.read(summary, {});
+    const [first, second] = tokens();
+    assert.notEqual(first, second);
+    assert.equal(redactor.scrub(`a ${first} b ${second}`), 'a [redacted] b [redacted]', 'the first token is valid for 29 more seconds, and a request sent with it can still be answered');
+
+    clock.advance(571_000);
+    await ps.read(summary, {});
+    const third = tokens()[2];
+    assert.equal(fake.count('POST /auth/public_auth'), 3);
+    assert.equal(redactor.scrub(`a ${first} b ${second} c ${third}`), `a ${first} b [redacted] c [redacted]`);
+});
+
 test('a 401 is retried once with a fresh token', async () => {
     const { fake, ps } = setup({ policy: { cacheTtlMs: 1 } });
     await ps.read(summary, {});
