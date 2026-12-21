@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as z from 'zod/v4';
+
+import { type Policy, Secret } from '../src/config.js';
+import { type Failure, ToolError } from '../src/failure.js';
+import { createLogger, createRedactor } from '../src/log.js';
+import { FIRST } from '../src/paging.js';
+import { PerfectScale } from '../src/perfectscale/client.js';
+import { CAMEL_QUERY, dataOf, noBody, paged, pageOf, read, shape, SNAKE_BODY, write } from '../src/perfectscale/endpoint.js';
+import { createTestClock, FakePerfectScale } from './fake-perfectscale.js';
+
+const SECRET = 'client-secret-for-client-tests';
+const POLICY: Policy = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 };
+
+const summary = read({
+    method: 'GET',
+    path: '/alerts/summary',
+    parse: dataOf(z.looseObject({ active: z.record(z.string(), z.number()) })),
+});
+const cluster = read({
+    method: 'GET',
+    path: '/clusters/{cluster_uid}',
+    query: shape<{ period?: string }>(),
+    parse: dataOf(z.looseObject({ uid: z.string(), name: z.string() })),
+});
+const alerts = paged({ method: 'POST', path: '/alerts', dialect: SNAKE_BODY, body: shape<{ sort?: { by: string } }>(), parse: pageOf(z.looseObject({ id: z.string() })) });
+const nodeGroups = paged({
+    method: 'GET',
+    path: '/clusters/{clusterUid}/node-groups',
+    dialect: CAMEL_QUERY,
+    parse: pageOf(z.looseObject({ id: z.string() }), z.looseObject({ timeframe: z.string() })),
+});
+const remove = write({ method: 'DELETE', path: '/clusters/{cluster_uid}', parse: noBody });
+
+function setup(options: { policy?: Partial<Policy>; tokenTtlSeconds?: number } = {}) {
+    const clock = createTestClock();
+    const fake = new FakePerfectScale({ clock, credentials: { clientId: 'id', clientSecret: SECRET }, tokenTtlSeconds: options.tokenTtlSeconds ?? 3600 });
+    const logLines: string[] = [];
+    const redactor = createRedactor([new Secret(SECRET)]);
+    const ps = new PerfectScale({
+        upstream: { baseUrl: new URL('https://perfectscale.test/public/v1'), clientId: 'id', clientSecret: new Secret(SECRET) },
+        policy: { ...POLICY, ...options.policy },
+        fetch: fake.fetch,
+        clock,
+        log: createLogger((line) => logLines.push(line), redactor),
+        redactor,
+    });
+    fake.respond('GET /alerts/summary', { data: { active: { resilience: 3, cost: 1, waste: 7 } } });
+    fake.seedClusters([{ id: '1', uid: 'c1', name: 'prod' }]);
+    return { clock, fake, ps, logLines, redactor };
+}
+
+async function failureOf(promise: Promise<unknown>): Promise<Failure> {
+    try {
+        await promise;
+    } catch (error) {
+        if (error instanceof ToolError) return error.failure;
+        throw error;
+    }
+    return assert.fail('expected a ToolError');
+}
+
+test('concurrent calls share one auth request and identical reads share one upstream request', async () => {
+    const { fake, ps } = setup();
+    const results = await Promise.all([ps.read(summary, {}), ps.read(summary, {}), ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} })]);
+    assert.deepEqual(results[0].value, { active: { resilience: 3, cost: 1, waste: 7 } });
+    assert.equal(results[0], results[1]);
+    assert.deepEqual(results[2].value, { emission: {}, id: '1', uid: 'c1', name: 'prod' });
+    assert.equal(fake.count('POST /auth/public_auth'), 1);
+    assert.equal(fake.count('GET /alerts/summary'), 1);
+    assert.deepEqual(fake.requests[0]?.body, { client_id: 'id', client_secret: SECRET });
+    assert.equal(fake.violations.length, 0);
+});
+
+test('a cached read keeps its fetch time and expires after the TTL', async () => {
+    const { clock, fake, ps } = setup();
+    const first = await ps.read(summary, {});
+    clock.advance(299_000);
+    const second = await ps.read(summary, {});
+    assert.equal(second.fetchedAtMs, first.fetchedAtMs);
+    clock.advance(2_000);
+    const third = await ps.read(summary, {});
+    assert.equal(third.fetchedAtMs, first.fetchedAtMs + 301_000);
+    assert.equal(fake.count('GET /alerts/summary'), 2);
+});
+
+test('the token is refreshed before it expires', async () => {
+    const { clock, fake, ps } = setup({ tokenTtlSeconds: 600, policy: { cacheTtlMs: 1 } });
+    await ps.read(summary, {});
+    clock.advance(569_000);
+    await ps.read(summary, {});
+    assert.equal(fake.count('POST /auth/public_auth'), 1);
+    clock.advance(2_000);
+    await ps.read(summary, {});
+    assert.equal(fake.count('POST /auth/public_auth'), 2);
+});
+
+test('a 401 is retried once with a fresh token', async () => {
+    const { fake, ps } = setup({ policy: { cacheTtlMs: 1 } });
+    await ps.read(summary, {});
+    fake.expireTokens();
+    const fetched = await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} });
+    assert.equal(fetched.value.name, 'prod');
+    assert.deepEqual(
+        fake.requests.map((request) => request.operation),
+        ['POST /auth/public_auth', 'GET /alerts/summary', 'GET /clusters/{cluster_uid}', 'POST /auth/public_auth', 'GET /clusters/{cluster_uid}'],
+    );
+});
+
+test('a second 401 means the credentials are rejected, and wrong credentials fail at auth', async () => {
+    const { fake, ps } = setup();
+    fake.failNext('GET /alerts/summary', { status: 401, body: { message: 'Unauthorized' } });
+    fake.failNext('GET /alerts/summary', { status: 401, body: { message: 'Unauthorized' } });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'credentials_rejected' });
+    assert.equal(fake.count('GET /alerts/summary'), 2);
+
+    const clock = createTestClock();
+    const wrong = new FakePerfectScale({ clock, credentials: { clientId: 'id', clientSecret: 'other' } });
+    const redactor = createRedactor([]);
+    const client = new PerfectScale({
+        upstream: { baseUrl: new URL('https://perfectscale.test/public/v1'), clientId: 'id', clientSecret: new Secret(SECRET) },
+        policy: POLICY,
+        fetch: wrong.fetch,
+        clock,
+        log: createLogger(() => undefined, redactor),
+        redactor,
+    });
+    assert.deepEqual(await failureOf(client.read(summary, {})), { kind: 'credentials_rejected' });
+    assert.equal(wrong.count('GET /alerts/summary'), 0);
+});
+
+test('a short wait for the rate window is slept through, a long one fails without sending', async () => {
+    const { clock, fake, ps } = setup({ policy: { cacheTtlMs: 1 } });
+    for (let i = 0; i < 9; i++) {
+        await ps.read(summary, {});
+        clock.advance(2);
+    }
+    assert.equal(fake.requests.length, 10);
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
+
+    clock.advance(35_000);
+    const fetched = await ps.read(summary, {});
+    assert.equal(fetched.value.active.cost, 1);
+    assert.deepEqual(clock.sleeps, [25_232]);
+    assert.equal(fake.requests.length, 11);
+
+    const { fake: fake2, ps: ps2 } = setup({ policy: { cacheTtlMs: 1, maxWaitMs: 5_000 } });
+    for (let i = 0; i < 9; i++) await ps2.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    const sentBefore = fake2.requests.length;
+    assert.deepEqual(await failureOf(ps2.read(summary, {})), { kind: 'rate_limited', retryInSeconds: 61 });
+    assert.equal(fake2.requests.length, sentBefore);
+});
+
+test('a 429 from upstream is honoured: a short Retry-After is waited out once, a long one fails', async () => {
+    const { clock, fake, ps } = setup();
+    fake.failNext('GET /alerts/summary', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '7' } });
+    const fetched = await ps.read(summary, {});
+    assert.equal(fetched.value.active.waste, 7);
+    assert.deepEqual(clock.sleeps, [7_250]);
+    assert.equal(fake.count('GET /alerts/summary'), 2);
+
+    fake.failNext('GET /clusters/{cluster_uid}', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '120' } });
+    assert.deepEqual(await failureOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} })), { kind: 'rate_limited', retryInSeconds: 120 });
+    assert.equal(fake.count('GET /clusters/{cluster_uid}'), 1);
+});
+
+test('a 5xx is not retried and is not cached', async () => {
+    const { fake, ps } = setup();
+    fake.failNext('GET /alerts/summary', { status: 503, body: { message: 'upstream unavailable' } });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'unavailable', status: 503, retryable: true });
+    assert.equal(fake.count('GET /alerts/summary'), 1);
+    assert.equal((await ps.read(summary, {})).value.active.resilience, 3);
+    assert.equal(fake.count('GET /alerts/summary'), 2);
+});
+
+test('a malformed 200 names the operation and the JSON path, never the payload', async () => {
+    const { fake, ps } = setup();
+    fake.respond('GET /alerts/summary', { data: { active: 'lots' } });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'unexpected_response', operation: 'GET /alerts/summary', where: '$.data.active' });
+    assert.equal(fake.count('GET /alerts/summary'), 1);
+});
+
+test('a network failure is reported as unavailable', async () => {
+    const clock = createTestClock();
+    const redactor = createRedactor([]);
+    const ps = new PerfectScale({
+        upstream: { baseUrl: new URL('https://perfectscale.test/public/v1'), clientId: 'id', clientSecret: new Secret(SECRET) },
+        policy: POLICY,
+        fetch: async () => {
+            throw new TypeError('fetch failed');
+        },
+        clock,
+        log: createLogger(() => undefined, redactor),
+        redactor,
+    });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'unavailable', status: null, retryable: true });
+});
+
+test('readPage places size and token in each dialect and resumes inside a cached page', async () => {
+    const { fake, ps } = setup();
+    fake.seed('POST /alerts', ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => ({ id })));
+    fake.seed('GET /clusters/{clusterUid}/node-groups', ['n1', 'n2', 'n3'].map((id) => ({ id })), { timeframe: 'P30D' });
+
+    const first = await ps.readPage(alerts, { body: { sort: { by: 'created_at' } } }, { limit: 2, at: FIRST });
+    assert.deepEqual(first.value, { items: [{ id: 'a1' }, { id: 'a2' }], total: 5, at: FIRST, after: { token: 'off-2', offset: 0 }, extra: undefined });
+    const resumed = await ps.readPage(alerts, { body: { sort: { by: 'created_at' } } }, { limit: 2, at: { token: null, offset: 1 } });
+    assert.deepEqual(resumed.value.items, [{ id: 'a2' }]);
+    assert.equal(fake.count('POST /alerts'), 1);
+
+    const groups = await ps.readPage(nodeGroups, { path: { clusterUid: 'c1' } }, { limit: 600, at: { token: 'off-1', offset: 0 } });
+    assert.deepEqual(groups.value, { items: [{ id: 'n2' }, { id: 'n3' }], total: null, at: { token: 'off-1', offset: 0 }, after: null, extra: { timeframe: 'P30D', pagination: { next: null, prev: 'off-0', pageSize: 500 } } });
+
+    assert.deepEqual(fake.sent('POST /alerts'), [{ path: '/alerts', query: {}, body: { page_size: 2, sort: { by: 'created_at' } } }]);
+    assert.deepEqual(fake.sent('GET /clusters/{clusterUid}/node-groups'), [
+        { path: '/clusters/c1/node-groups', query: { pageSize: '500', pageToken: 'off-1' }, body: null },
+    ]);
+    assert.equal(fake.violations.length, 0);
+});
+
+test('a write is sent once and clears the read cache', async () => {
+    const { fake, ps } = setup();
+    await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} });
+    await ps.write(remove, { path: { cluster_uid: 'c1' } });
+    assert.deepEqual(await failureOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: {} })), {
+        kind: 'not_found',
+        what: 'Cluster not found',
+        hint: null,
+    });
+    assert.equal(fake.count('DELETE /clusters/{cluster_uid}'), 1);
+    assert.equal(fake.count('GET /clusters/{cluster_uid}'), 2);
+});
+
+test('the fake rejects a request the vendored spec does not declare', async () => {
+    const { fake, ps } = setup();
+    const undeclared = read({ method: 'GET', path: '/clusters/{cluster_uid}', query: shape<{ window?: string }>(), parse: noBody });
+    await ps.read(undeclared, { path: { cluster_uid: 'c1' }, query: { window: '7d' } });
+    const unknown = read({ method: 'GET', path: '/nodes', parse: noBody });
+    await failureOf(ps.read(unknown, {}));
+    assert.deepEqual(fake.violations, ['GET /clusters/{cluster_uid}: undeclared query parameter window', 'undeclared operation GET /nodes']);
+});
+
+test('the log carries one line per request and never a credential', async () => {
+    const { logLines, ps } = setup();
+    await ps.read(summary, {});
+    const log = logLines.join('');
+    assert.equal(log.includes(SECRET), false);
+    assert.equal(/Bearer|at-[0-9a-f]{24}/.test(log), false);
+    const events = logLines.map((line) => JSON.parse(line) as { event: string; operation?: string; status?: number });
+    assert.deepEqual(
+        events.map(({ event, operation, status }) => [event, operation, status]),
+        [
+            ['upstream', 'POST /auth/public_auth', 200],
+            ['upstream', 'GET /alerts/summary', 200],
+        ],
+    );
+});
