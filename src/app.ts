@@ -108,7 +108,7 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
         const print = fingerprint(tool.name, resolved);
         const output =
             tool.kind === 'list'
-                ? await tool.invoke(resolved, { limit: args.limit as number, at: decodeCursor(args.cursor as string | undefined, print) }, { ps, now })
+                ? await tool.invoke(resolved, { limit: args.limit as number, at: decodeCursor(args.cursor as string | undefined, print, resolved !== args) }, { ps, now })
                 : await tool.invoke(args, { ps, now });
         deps.log('info', 'tool_call', {
             tool: tool.name,
