@@ -46,6 +46,23 @@ test('ps_get_cluster resolves a name through the cached list and sends the perio
     await h.close();
 });
 
+test('ps_get_cluster takes the period words the workloads tools take, and refuses any other word before a request', async () => {
+    const h = await withClusters();
+    const { tools } = await h.client.listTools();
+    const periods = (name: string) => (tools.find((tool) => tool.name === name)?.inputSchema.properties as Record<string, { enum?: string[] }>).period?.enum;
+    assert.deepEqual(periods('ps_get_cluster'), ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '30d']);
+    assert.deepEqual(periods('ps_get_cluster'), periods('ps_list_workloads'));
+    assert.deepEqual((tools.find((tool) => tool.name === 'ps_get_cluster')?.inputSchema as { required?: string[] }).required, ['cluster'], 'period stays optional');
+
+    const refused = await h.call('ps_get_cluster', { cluster: PROD, period: '45d' });
+    assert.equal(
+        refused.text,
+        'Input validation error: Invalid arguments for tool ps_get_cluster: period: Invalid option: expected one of "1h"|"4h"|"12h"|"1d"|"3d"|"7d"|"14d"|"30d"',
+    );
+    assert.equal(h.fake.requests.length, 0);
+    await h.close();
+});
+
 test('a UID of any shape resolves from the cluster list, and an unknown one is refused before any detail request', async () => {
     const h = await withClusters();
     const byUid = await h.call('ps_get_cluster', { cluster: PROD });
