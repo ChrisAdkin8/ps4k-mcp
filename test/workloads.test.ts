@@ -643,3 +643,16 @@ test('the pure reductions rank stably, total, and reject an unknown grouping', (
     assert.throws(() => parseGroupBy('label:'), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
     assert.deepEqual(parseGroupBy('label:app.kubernetes.io/name'), { by: 'label', key: 'app.kubernetes.io/name' });
 });
+
+test('grouping 100,000 workloads into one group takes time in proportion to their number', () => {
+    const [one] = parseSnapshot({ status: 200, body: { data: [workload({ namespace: 'default', name: 'w', cost: 2, wasted: 1, savings: 1 })] } }).list;
+    assert.ok(one !== undefined);
+    const many = Array.from({ length: 100_000 }, () => one);
+    const started = performance.now();
+    const groups = groupWorkloads(many, { by: 'namespace' }, 'wasted_cost', undefined);
+    const elapsed = performance.now() - started;
+    assert.deepEqual(groups, [
+        { key: 'default', workloads: 100_000, at_risk: 0, wasteful: 0, totals: { cost_30d: 200_000, wasted_30d: 100_000, potential_savings_30d: 100_000 }, missing: undefined },
+    ]);
+    assert.ok(elapsed < 1_000, `grouping took ${elapsed.toFixed(0)} ms, where a pass that copies the group for every workload takes several seconds`);
+});
