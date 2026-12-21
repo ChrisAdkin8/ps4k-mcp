@@ -181,6 +181,43 @@ test('the breakdown per workload needs cluster and namespace, and names map to t
     await h.close();
 });
 
+test('a cluster the live list no longer names is sent as a UID in the body and listed under unresolved_clusters', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const gone = '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3';
+    const range = { start_date: '2026-09-01', end_date: '2026-10-01' };
+    const dates = { endDate: '2026-10-01', startDate: '2026-09-01' };
+    const paging = { pageSize: 25, sortBy: 'realizedSavings', sortOrder: 'desc' };
+
+    h.fake.seed('POST /realized-savings/clusters', [{ clusterUid: gone, name: gone, realizedSavings: usd('10.00'), realizedSavingsPct: 2 }]);
+    const clusters = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'cluster', only: [gone, 'dev'] });
+    assert.equal(clusters.isError, false, clusters.text);
+    assert.deepEqual(clusters.json?.rows, [{ cluster_uid: gone, name: gone, realized_savings: 10, realized_savings_pct: 2 }]);
+    assert.deepEqual(clusters.json?.unresolved_clusters, [gone]);
+    assert.deepEqual(h.fake.sent('POST /realized-savings/clusters')[0]?.body, { ...dates, ...paging, filter: { clusterIds: [gone, DEV] } });
+
+    h.fake.seed('POST /realized-savings/namespaces', [{ clusterUid: gone, namespace: 'payments', realizedSavings: usd('4.00'), realizedSavingsPct: 1 }]);
+    const namespaces = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'namespace', cluster: gone });
+    assert.deepEqual([namespaces.json?.cluster, namespaces.json?.unresolved_clusters], [{ uid: gone }, [gone]]);
+    assert.deepEqual(namespaces.json?.rows, [{ cluster_uid: gone, namespace: 'payments', realized_savings: 4, realized_savings_pct: 1 }]);
+    assert.deepEqual(h.fake.sent('POST /realized-savings/namespaces')[0]?.body, { ...dates, ...paging, clusterUid: gone });
+
+    h.fake.seed('POST /realized-savings/workloads', []);
+    const workloads = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'workload', cluster: gone, namespace: 'payments' });
+    assert.deepEqual([workloads.json?.cluster, workloads.json?.unresolved_clusters], [{ uid: gone }, [gone]]);
+    assert.deepEqual(h.fake.sent('POST /realized-savings/workloads')[0]?.body, { ...dates, ...paging, clusterUid: gone, namespace: 'payments' });
+
+    h.fake.respond('POST /realized-savings/clusters/summary', { data: SUMMARY });
+    const summary = await h.call('ps_realized_savings_summary', { ...range, cluster: gone });
+    assert.deepEqual([summary.json?.scope, summary.json?.unresolved_clusters, summary.json?.realized_savings], [{ level: 'cluster', cluster: { uid: gone } }, [gone], 299.5]);
+    assert.deepEqual(h.fake.sent('POST /realized-savings/clusters/summary')[0]?.body, { ...dates, clusterUid: gone });
+
+    const live = await h.call('ps_realized_savings_summary', { ...range, cluster: 'dev' });
+    assert.deepEqual([live.json?.scope, live.json?.unresolved_clusters], [{ level: 'cluster', cluster: { uid: DEV, name: 'dev' } }, undefined]);
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    await h.close();
+});
+
 test('money in a currency other than USD is refused, and money without a currency is read', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);

@@ -74,6 +74,32 @@ test('ps_list_alerts maps model filter names to wire names, resolves clusters an
     await h.close();
 });
 
+test('alert filters send a cluster the live list does not name as a UID and list it under unresolved_clusters', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed('POST /alerts', [alert(1)]);
+    const gone = '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3';
+    const paging = { page_size: 25, sort: { by: 'created_at', direction: 'desc' } };
+    const listed = await h.call('ps_list_alerts', { filters: { cluster: [gone, 'dev'] } });
+    assert.equal(listed.isError, false, listed.text);
+    assert.deepEqual([listed.json?.total, listed.json?.unresolved_clusters], [1, [gone]]);
+    const excluded = await h.call('ps_list_alerts', { exclude: { cluster: ['retired-uid', PROD] } });
+    assert.deepEqual([excluded.json?.total, excluded.json?.unresolved_clusters], [1, ['retired-uid']]);
+    assert.deepEqual(h.fake.sent('POST /alerts').map((request) => request.body), [
+        { ...paging, filters: { cluster_uid: [gone, DEV] } },
+        { ...paging, excluded_filters: { cluster_uid: ['retired-uid', PROD] } },
+    ]);
+
+    h.fake.respond('POST /alerts/facets', { data: { namespace: ['payments'] } });
+    const values = await h.call('ps_list_alert_filter_values', { field: 'namespace', filters: { cluster: [gone] } });
+    assert.deepEqual([values.json?.values, values.json?.unresolved_clusters], [[{ value: 'payments' }], [gone]]);
+    assert.deepEqual(h.fake.sent('POST /alerts/facets')[0]?.body, { selected: { cluster_uid: [gone] } });
+
+    const resolved = await h.call('ps_list_alerts', { filters: { cluster: ['dev'] } });
+    assert.deepEqual([resolved.json?.total, resolved.json?.unresolved_clusters], [1, undefined]);
+    await h.close();
+});
+
 test('a field in both filters and exclude fails before any request', async () => {
     const h = await connect();
     const result = await h.call('ps_list_alerts', { filters: { namespace: ['a'] }, exclude: { namespace: ['b'] } });
