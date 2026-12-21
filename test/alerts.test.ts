@@ -74,6 +74,64 @@ test('ps_list_alerts maps model filter names to wire names, resolves clusters an
     await h.close();
 });
 
+test('a budget alert row carries the budget name, level, threshold and current value from its metadata', async () => {
+    const h = await connect();
+    const budget = {
+        ...alert(1),
+        alert_type: 'cost',
+        indicator: null,
+        workload_name: '',
+        workload_type: '',
+        container_id: '',
+        namespace: '',
+        acknowledge: null,
+        metadata: { name: 'Prod monthly budget', level: 'cluster', threshold: 1000, current_value: 1250.5, period: { granularity: 'month' }, targets: [{ cluster_uid: PROD }] },
+    };
+    const unknownShape = { ...budget, id: '00000000-0000-4000-8000-000000000009', metadata: { name: 7, threshold: { amount: 500, percentage: null }, current_value: '80%' } };
+    h.fake.seed('POST /alerts', [budget, alert(2), unknownShape]);
+    const result = await h.call('ps_list_alerts', { sort_by: 'current_value' });
+    assert.deepEqual(result.json?.alerts, [
+        {
+            id: '00000000-0000-4000-8000-000000000001',
+            type: 'cost',
+            severity: 'high',
+            status: 'active',
+            cluster_uid: PROD,
+            budget: { name: 'Prod monthly budget', level: 'cluster', threshold: 1000, current_value: 1250.5 },
+            created_at: '2026-12-11T00:00:00Z',
+            last_seen: '2026-12-21T09:00:00Z',
+            rule_id: RULE_ID,
+        },
+        {
+            id: '00000000-0000-4000-8000-000000000002',
+            type: 'resilience',
+            severity: 'high',
+            status: 'active',
+            indicator: 'OOM',
+            cluster_uid: PROD,
+            namespace: 'payments',
+            workload: 'Deployment/api',
+            container: 'app',
+            acknowledged_by: 'Dana',
+            created_at: '2026-12-12T00:00:00Z',
+            last_seen: '2026-12-21T09:00:00Z',
+            rule_id: RULE_ID,
+        },
+        {
+            id: '00000000-0000-4000-8000-000000000009',
+            type: 'cost',
+            severity: 'high',
+            status: 'active',
+            cluster_uid: PROD,
+            budget: { threshold: { amount: 500 }, current_value: '80%' },
+            created_at: '2026-12-11T00:00:00Z',
+            last_seen: '2026-12-21T09:00:00Z',
+            rule_id: RULE_ID,
+        },
+    ]);
+    await h.close();
+});
+
 test('alert filters send a cluster the live list does not name as a UID and list it under unresolved_clusters', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
