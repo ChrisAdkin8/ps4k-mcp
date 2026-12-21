@@ -34,3 +34,11 @@ test('SDK diagnostics go through the same sink', () => {
     assert.equal(parsed.event, 'sdk');
     assert.equal(parsed.message, 'bad Error: [redacted] leaked');
 });
+
+test('a long SDK diagnostic is scrubbed before it is cut, so the cut leaves no part of a secret', () => {
+    const lines: string[] = [];
+    const log = createLogger((line) => lines.push(line), createRedactor([new Secret('pw-9-long-secret')]));
+    sdkLogger(log).warn?.(`${'x'.repeat(1990)} pw-9-long-secret and more`);
+    const parsed = JSON.parse(lines[0] ?? '') as Record<string, unknown>;
+    assert.equal(parsed.message, `${'x'.repeat(1990)} [redacted`);
+});

@@ -233,6 +233,16 @@ test('credentials echoed by PerfectScale reach neither a result nor the log', as
     await h.close();
 });
 
+test('a secret that straddles the 600-character cut of an upstream error detail is removed whole', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.failNext('GET /clusters/{cluster_uid}', { status: 400, body: { message: `${'x'.repeat(588)} ${TEST_SECRET} and more` } });
+    const result = await h.call('ps_get_cluster', { cluster: PROD });
+    assert.equal(result.isError, true);
+    assert.equal(result.text, `PerfectScale rejected the request (400): ${'x'.repeat(588)} [redacted]. Correct the arguments and call ps_get_cluster again.`);
+    await h.close();
+});
+
 test('an argument a tool does not declare is refused by name, at the top level and inside filters and exclude', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
