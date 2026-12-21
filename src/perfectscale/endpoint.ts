@@ -177,13 +177,15 @@ export const measurement = z.number().nullable().catch(null);
 
 /**
  * `Money` arrives as `{ amount: "12.50", currency }` or with a numeric amount. Read as a number.
+ * A string counts only when it is a plain decimal, because `Number` reads a blank string as 0
+ * and `0x10` as 16. Any other string leaves the amount missing, as an absent one is.
  *
  * The server tells the model that money is USD, so any other currency fails the response. It
  * is thrown and not reported as an issue, because callers wrap an optional amount in
  * `.catch(null)`, which would turn an issue into a missing value. An absent currency is accepted.
  */
 export const money = z
-    .looseObject({ amount: z.union([z.number(), z.string()]), currency: z.unknown().optional() })
+    .looseObject({ amount: z.union([z.number(), z.string().regex(/^-?\d+(\.\d+)?$/)]), currency: z.unknown().optional() })
     .transform(({ amount, currency }) => {
         if (currency !== undefined && currency !== null && currency !== 'USD') throw new WireMismatch('$..currency');
         return typeof amount === 'number' ? amount : Number(amount);
