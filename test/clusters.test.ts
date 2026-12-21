@@ -113,6 +113,17 @@ test('with delete allowed, a wrong name refuses, the right one deletes, and a se
     await h.close();
 });
 
+test('a delete matches the UID as every other tool does, so a UID in other letter case deletes nothing', async () => {
+    const h = await withClusters({ allowDestructive: true });
+    const upper = await h.call('ps_get_cluster', { cluster: PROD.toUpperCase() });
+    assert.equal(upper.isError, true, 'a read tool does not match a UID in other letter case either');
+
+    const result = await h.call('ps_delete_cluster', { cluster_uid: PROD.toUpperCase(), confirm_name: 'prod-us-east-1' });
+    assert.equal(result.text, `Not found: PerfectScale has no cluster with UID ${PROD.toUpperCase()}. It was already removed, or never existed. Nothing was deleted.`);
+    assert.equal(h.fake.count('DELETE /clusters/{cluster_uid}'), 0);
+    await h.close();
+});
+
 test('a delete that was sent clears the cached cluster list even when its answer is lost or is an error', async () => {
     const h = await withClusters({ allowDestructive: true });
     await h.call('ps_list_clusters');
