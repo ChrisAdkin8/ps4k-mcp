@@ -119,6 +119,7 @@ export class FakePerfectScale {
     readonly #collections = new Map<string, { rows: readonly unknown[]; meta: Readonly<Record<string, unknown>> }>();
     readonly #responses = new Map<string, unknown>();
     readonly #workloads = new Map<string, readonly unknown[]>();
+    readonly #expandedWorkloads = new Map<string, readonly unknown[]>();
     #clusters: Record<string, unknown>[] = [];
     #windowStart: number | null = null;
     #windowCount = 0;
@@ -235,8 +236,11 @@ export class FakePerfectScale {
         this.#clusters = clusters.map((cluster) => ({ ...cluster }));
     }
 
-    seedWorkloads(clusterUid: string, workloads: readonly unknown[]): void {
+    /** `expanded` is what the cluster answers with `expandEphemeralWorkloads=true`. Without it that answer is `workloads` too. */
+    seedWorkloads(clusterUid: string, workloads: readonly unknown[], expanded?: readonly unknown[]): void {
         this.#workloads.set(clusterUid, workloads);
+        if (expanded === undefined) this.#expandedWorkloads.delete(clusterUid);
+        else this.#expandedWorkloads.set(clusterUid, expanded);
     }
 
     /** Seed any paged or unpaged collection by operation key, for example `'POST /alerts'`. */
@@ -330,7 +334,8 @@ export class FakePerfectScale {
                 return new Response(null, { status: 200, headers: this.#rateHeaders() });
             }
             case 'GET /clusters/{cluster_uid}/workloads': {
-                const workloads = this.#workloads.get(params.cluster_uid ?? '');
+                const uid = params.cluster_uid ?? '';
+                const workloads = (query.expandEphemeralWorkloads === 'true' ? this.#expandedWorkloads.get(uid) : undefined) ?? this.#workloads.get(uid);
                 if (workloads === undefined) return this.#error(404, { message: 'Cluster not found' }, authorization);
                 return this.#json(200, { meta: { count: workloads.length }, data: workloads });
             }

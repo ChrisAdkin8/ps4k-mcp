@@ -531,13 +531,52 @@ test('the collapsed ephemeral row stays out, and expand_ephemeral asks upstream 
     await h.close();
 });
 
+test('expand_ephemeral false and an omitted expand_ephemeral share one snapshot', async () => {
+    const h = await seeded();
+    await h.call('ps_list_workloads', { cluster: PROD, expand_ephemeral: false });
+    await h.call('ps_summarize_workloads', { cluster: PROD });
+    await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-checkout-api' });
+    await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-checkout-api', expand_ephemeral: false });
+    assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}/workloads'), [{ path: `/clusters/${PROD}/workloads`, query: { period: '30d' }, body: null }]);
+    await h.close();
+});
+
+test('an id listed with expand_ephemeral true opens with expand_ephemeral true, from the same snapshot', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const pod = workload({ namespace: 'batch', name: 'job-abc12', type: 'Pod', cost: 3, wasted: 1, savings: 0 });
+    h.fake.seedWorkloads(PROD, WORKLOADS, [workload({ namespace: 'payments', name: 'checkout-api' }), pod]);
+
+    const listed = await h.call('ps_list_workloads', { cluster: PROD, expand_ephemeral: true, sort_by: 'name' });
+    assert.deepEqual(ids(listed), ['payments-Deployment-checkout-api', 'batch-Pod-job-abc12']);
+    assert.equal(listed.json?.ephemeral, undefined);
+
+    const opened = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'batch-Pod-job-abc12', expand_ephemeral: true });
+    assert.equal(opened.isError, false, opened.text);
+    const detail = opened.json?.workload as Record<string, unknown>;
+    assert.deepEqual([detail.id, detail.type, detail.cost], ['batch-Pod-job-abc12', 'Pod', { past_30d: { total: 3, wasted: 1, per_hour: 0.0042 }, next_30d: { potential_savings: 0, cost_increase: 0 } }]);
+    assert.deepEqual(
+        h.fake.sent('GET /clusters/{cluster_uid}/workloads').map((request) => request.query),
+        [{ expandEphemeralWorkloads: 'true', period: '30d' }],
+    );
+
+    const collapsed = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'batch-Pod-job-abc12' });
+    assert.equal(
+        collapsed.text,
+        'Not found: cluster prod-us-east-1 has no workload with id batch-Pod-job-abc12 in the 30d data. ps_list_workloads lists valid ids. Short-lived pods are collapsed in this data. An id that ps_list_workloads returned with expand_ephemeral true opens only with expand_ephemeral true.',
+    );
+    const unknown = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'batch-Pod-job-zzz99', expand_ephemeral: true });
+    assert.equal(unknown.text, 'Not found: cluster prod-us-east-1 has no workload with id batch-Pod-job-zzz99 in the 30d data. ps_list_workloads lists valid ids.');
+    await h.close();
+});
+
 test('an unknown workload id suggests similar ids', async () => {
     const h = await seeded();
     const result = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-ledger' });
     assert.equal(result.isError, true);
     assert.equal(
         result.text,
-        `Not found: cluster prod-us-east-1 has no workload with id payments-Deployment-ledger in the 30d data. Similar ids: payments-StatefulSet-ledger-db. Short-lived pods are collapsed in this cluster, so their ids appear only with ps_list_workloads expand_ephemeral true.`,
+        `Not found: cluster prod-us-east-1 has no workload with id payments-Deployment-ledger in the 30d data. Similar ids: payments-StatefulSet-ledger-db. Short-lived pods are collapsed in this data. An id that ps_list_workloads returned with expand_ephemeral true opens only with expand_ephemeral true.`,
     );
     await h.close();
 });
