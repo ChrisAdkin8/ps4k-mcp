@@ -89,12 +89,46 @@ test('ps_get_node_group returns the group as received and sheds labels and node 
         hasChanges: true,
         currentConfig: { spec: { limits: { cpu: '100' } } },
         recommendedConfig: { spec: { limits: { cpu: '60' } } },
-        changes: [{ id: 'c1', title: 'Allow spot capacity', path: '/spec/requirements', operation: 'add', recommendedValue: 'spot', rationale: 'cheaper' }],
+        changes: [{ id: 'c1', title: 'Allow spot capacity', path: '/spec/requirements', operation: 'add', currentValue: null, recommendedValue: 'spot', rationale: 'cheaper' }],
     });
-    assert.deepEqual(result.json?.cost, { hourly: { amount: '1.20', currency: 'USD' }, timeframe: { amount: '864.00', currency: 'USD' }, idle: { total: { amount: '300.50', currency: 'USD' }, cpu: { amount: '200.00', currency: 'USD' }, mem: { amount: '100.50', currency: 'USD' } } });
+    assert.deepEqual(result.json?.cost, {
+        hourly: { amount: '1.20', currency: 'USD' },
+        timeframe: { amount: '864.00', currency: 'USD' },
+        idle: { total: { amount: '300.50', currency: 'USD' }, cpu: { amount: '200.00', currency: 'USD' }, gpu: null, mem: { amount: '100.50', currency: 'USD' } },
+    });
+    assert.equal(result.json?.gpu, null);
     assert.equal(result.json?.pricing_source, 'doit');
     assert.deepEqual(h.fake.sent('GET /clusters/{clusterUid}/node-groups/{nodeGroupName}'), [
         { path: `/clusters/${PROD}/node-groups/karp%2Fpool`, query: { period: 'P45D' }, body: null },
     ]);
+    await h.close();
+});
+
+test('ps_get_node_group keeps every null and empty value of the document, so a change that removes a field still says so', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const group = {
+        ...nodeGroup('np-1', 'karpenter'),
+        labels: {},
+        nodeTypes: [],
+        recommendations: {
+            type: 'karpenter',
+            hasChanges: true,
+            currentConfig: { spec: { limits: { cpu: '100' } } },
+            recommendedConfig: {
+                spec: {
+                    limits: {},
+                    template: { spec: { taints: [], requirements: [{ key: 'karpenter.sh/capacity-type', operator: 'Exists', values: [] }], startupTaints: [{ key: 'x', value: '', effect: 'NoSchedule' }] } },
+                    disruption: { consolidateAfter: null },
+                },
+            },
+            changes: [{ id: '.spec.limits.cpu', title: 'Remove CPU limit', path: '.spec.limits.cpu', operation: 'replace', currentValue: '100', recommendedValue: null, rationale: '' }],
+        },
+    };
+    h.fake.respond('GET /clusters/{clusterUid}/node-groups/{nodeGroupName}', { data: group, meta: { timeframe: 'P30D' } });
+    const result = await h.call('ps_get_node_group', { cluster: PROD, node_group: 'np-1' });
+    const { cluster, period, timeframe, meta, ...document } = result.json ?? {};
+    assert.deepEqual(document, group);
+    assert.deepEqual([cluster, period, timeframe], [{ uid: PROD, name: 'prod-us-east-1' }, '30d', 'P30D']);
     await h.close();
 });

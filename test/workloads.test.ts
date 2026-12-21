@@ -386,6 +386,29 @@ test('a cost field missing from every workload of a snapshot is reported as upst
     await h.close();
 });
 
+test('an empty label value is a group key and a label of its own, not a missing one', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seedWorkloads(PROD, [
+        workload({ namespace: 'shop', name: 'a', labels: { label_tier: 'gold' } }),
+        workload({ namespace: 'shop', name: 'b', labels: { label_tier: '' } }),
+        workload({ namespace: 'shop', name: 'c' }),
+    ]);
+    const grouped = await h.call('ps_summarize_workloads', { cluster: PROD, group_by: 'label:tier', sort_by: 'name' });
+    assert.deepEqual(
+        (grouped.json?.groups as { key?: string; workloads: number }[]).map((group) => [group.key, group.workloads]),
+        [
+            ['', 1],
+            ['(none)', 1],
+            ['gold', 1],
+        ],
+    );
+    assert.deepEqual(ids(await h.call('ps_list_workloads', { cluster: PROD, labels: { tier: '' } })), ['shop-Deployment-b']);
+    const labelled = (await h.call('ps_get_workload', { cluster: PROD, workload_id: 'shop-Deployment-b' })).json?.workload as Record<string, unknown>;
+    assert.deepEqual(labelled.labels, { label_tier: '' });
+    await h.close();
+});
+
 test('the collapsed ephemeral row stays out, and expand_ephemeral asks upstream for the full list', async () => {
     const h = await seeded();
     const ranked = await h.call('ps_list_workloads', { cluster: PROD, sort_by: 'total_cost', limit: 1 });

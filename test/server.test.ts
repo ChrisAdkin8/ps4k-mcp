@@ -221,7 +221,7 @@ test('a number PerfectScale omits or mistypes is left out of the result, never r
     const [prod, dev] = CLUSTERS;
     h.fake.seedClusters([{ ...prod, emission: { totalKgCo2e: 12.5, scope3KgCo2e: 'pending' } }, { ...dev }]);
     const cluster = await h.call('ps_get_cluster', { cluster: PROD });
-    assert.deepEqual(cluster.json?.emission, { totalKgCo2e: 12.5 });
+    assert.deepEqual(cluster.json?.emission, { totalKgCo2e: 12.5, scope3KgCo2e: null });
 
     h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 4, cost: null, waste: '9' } } });
     assert.deepEqual((await h.call('ps_alert_summary')).json?.active, { resilience: 4 });

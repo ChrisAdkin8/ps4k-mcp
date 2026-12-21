@@ -116,14 +116,17 @@ test('ps_alert_summary counts active alerts by type', async () => {
         active: { resilience: 4, cost: 2, waste: 9 },
         meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 8, resets_in_s: 60 } },
     });
+    h.clock.advance(300_000);
+    h.fake.respond('GET /alerts/summary', { data: { active: {} } });
+    assert.deepEqual((await h.call('ps_alert_summary')).json?.active, {});
     await h.close();
 });
 
 test('ps_list_alert_filter_values reads one facet with a search on its wire field', async () => {
     const h = await connect();
-    h.fake.respond('POST /alerts/facets', { data: { namespace: ['payments', 'platform', 'ledger'], alert_severity_level: ['high'] } });
+    h.fake.respond('POST /alerts/facets', { data: { namespace: ['', 'payments', 'platform'], alert_severity_level: ['high'] } });
     const result = await h.call('ps_list_alert_filter_values', { field: 'namespace', search: 'p', filters: { severity: ['high'] }, limit: 2 });
-    assert.deepEqual(result.json?.values, [{ value: 'payments' }, { value: 'platform' }]);
+    assert.deepEqual(result.json?.values, [{ value: '' }, { value: 'payments' }]);
     assert.equal(result.json?.total, 3);
     assert.deepEqual(h.fake.sent('POST /alerts/facets')[0]?.body, { search: { namespace: 'p' }, selected: { alert_severity_level: ['high'] } });
     await h.close();
@@ -134,7 +137,17 @@ test('alert rules list compactly and one rule reads in full', async () => {
     h.fake.seed('GET /alerts/rules', [
         { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', granularity: 'day', created_at: '2026-01-01T00:00:00Z', created_by: 'ops@example.com' },
     ]);
-    const rule = { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', period: { granularity: 'day' }, targets: [{ cluster_uid: PROD }], threshold: { percentage: 10 } };
+    const rule = {
+        id: RULE_ID,
+        name: 'Prod OOM',
+        description: '',
+        level: 'cluster',
+        scope: 'resilience',
+        period: { granularity: 'day' },
+        targets: [{ cluster_uid: PROD, namespaces: [] }],
+        threshold: { amount: null, percentage: 10 },
+        channels: {},
+    };
     h.fake.respond('GET /alerts/rules/{id}', { data: rule });
     const list = await h.call('ps_list_alert_rules');
     assert.deepEqual(list.json?.rules, [

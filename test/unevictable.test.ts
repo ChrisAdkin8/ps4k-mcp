@@ -93,10 +93,17 @@ test('a snapshot still processing (202) says so and is not cached', async () => 
     await h.close();
 });
 
-test('ps_get_unevictable_pod returns the pod with its reasons', async () => {
+test('ps_get_unevictable_pod returns the pod as received, with its nulls and empty values', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
-    const detail = { ...pod('p1', '0.42', 'pod_disruption_budget'), siblingPodNames: ['pod-p1b'] };
+    const detail = {
+        ...pod('p1', '0.42', 'pod_disruption_budget'),
+        reasons: [{ reason: 'PDB Violation', reasonCode: 'pod_disruption_budget', details: '', remediation: null }],
+        siblingPodNames: [],
+        labels: {},
+        spec: { node: 'ip-1', nodeGroup: 'general', priority: 0, tolerations: [], affinity: null, nodeSelector: {} },
+        mutedBy: null,
+    };
     h.fake.respond(POD, detail);
     const result = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });
     const { meta, ...body } = result.json ?? {};

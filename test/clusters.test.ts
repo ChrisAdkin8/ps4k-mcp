@@ -36,6 +36,7 @@ test('ps_get_cluster resolves a name through the cached list and sends the perio
     assert.deepEqual(result.json, {
         cluster: { uid: PROD, name: 'prod-us-east-1', cloud: 'aws', region: 'us-east-1', created_at: '2025-01-01T00:00:00Z', last_data_at: '2026-12-21T10:00:00Z' },
         period: '7d',
+        emission: {},
         meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } },
     });
     assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}'), [{ path: `/clusters/${PROD}`, query: { period: '7d' }, body: null }]);
