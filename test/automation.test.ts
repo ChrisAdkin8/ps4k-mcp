@@ -96,3 +96,11 @@ test('a cluster the live list does not name is sent as a UID and listed under un
     assert.equal(h.fake.count(OP), 2);
     await h.close();
 });
+
+test('an event names its workload type/name, or by whichever of the two PerfectScale sent', async () => {
+    const h = await connect();
+    h.fake.seed(OP, [entry(0), { ...entry(1), workload_name: '' }, { ...entry(2), workload_type: '' }]);
+    const result = await h.call('ps_list_automation_events');
+    assert.deepEqual((result.json?.events as { workload: unknown }[]).map((event) => event.workload), ['Deployment/api', 'Deployment', 'api']);
+    await h.close();
+});

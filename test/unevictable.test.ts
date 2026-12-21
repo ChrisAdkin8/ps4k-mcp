@@ -169,3 +169,13 @@ test('filterExpression writes the documented example and nothing for no filters'
     assert.equal(filterExpression({}), undefined);
     assert.throws(() => filterExpression({ labels: { 'a:b': 'c' } }), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
 });
+
+test('a pod names its workload type/name, or by whichever of the two PerfectScale sent', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const owned = (id: string, workload: Record<string, unknown>) => ({ ...pod(id, '1', null), workload });
+    h.fake.seed(PODS, [owned('p1', { name: 'api', type: 'Deployment' }), owned('p2', { name: 'api', type: '' }), owned('p3', { name: null, type: 'Deployment' })]);
+    const result = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.deepEqual((result.json?.pods as { workload: unknown }[]).map((row) => row.workload), ['Deployment/api', 'api', 'Deployment']);
+    await h.close();
+});
