@@ -15,9 +15,11 @@ import { compact, type JsonObject, round } from '../json.js';
 import type { Fetched, PsReader } from '../perfectscale/client.js';
 import { lenientArray, measurement, parseWire, read, shape, type UpstreamResponse, WireMismatch } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
-import { clusterArg, type ClusterRef, resolveCluster } from './clusters.js';
+import { type ClusterRef, resolveCluster } from './clusters.js';
+import { clusterArg, type Indicator, indicatorSchema, order, type Order, type PeriodWord } from './shared.js';
 
-const PERIODS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '30d'] as const;
+/** The workloads endpoint takes the period words themselves, and not 28d or 45d. */
+const PERIODS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '30d'] as const satisfies readonly PeriodWord[];
 
 const INDICATORS = [
     'OOM',
@@ -46,24 +48,9 @@ const AUTOMATION = [
     'UserLimitReached',
 ] as const;
 
-/*
- * Wire schemas. This file owns its own `indicator` shape. The documented fragments name the
- * severity `severityLevel` here and `severity` elsewhere, so both are read. A severity that is
- * absent under both names is `null`, never 0, which is a real value meaning "no issue".
- */
+/* Wire schemas. The workloads fragments name an indicator's severity `severityLevel`. */
 
-const indicatorSchema = z
-    .looseObject({
-        name: z.string(),
-        type: z.string().catch('none'),
-        severityLevel: z.number().optional().catch(undefined),
-        severity: z.number().optional().catch(undefined),
-    })
-    .transform(({ name, type, severityLevel, severity }) => ({ name, type, severity: severityLevel ?? severity ?? null }));
-
-export type Indicator = z.output<typeof indicatorSchema>;
-
-const indicatorsSchema = lenientArray(indicatorSchema)
+const indicatorsSchema = lenientArray(indicatorSchema('severityLevel'))
     .transform(({ items }) => items)
     .catch([]);
 
@@ -286,13 +273,12 @@ const rankArgs = {
         .enum(METRICS)
         .default('wasted_cost')
         .describe('Money metrics are 30-day figures. risk ranks by the highest risk severity, then by cost.'),
-    order: z.enum(['asc', 'desc']).optional().describe('Default desc, or asc when sort_by is name.'),
+    order: order.optional().describe('Default desc, or asc when sort_by is name.'),
 };
 
 const workloadFilter = z.object(filterArgs);
 export type WorkloadFilter = z.output<typeof workloadFilter>;
 export type WorkloadMetric = (typeof METRICS)[number];
-export type Order = 'asc' | 'desc';
 
 export type GroupBy =
     | { readonly by: 'namespace' | 'type' | 'automation' | 'indicator' }

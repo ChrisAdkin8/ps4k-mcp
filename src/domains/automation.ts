@@ -8,14 +8,7 @@ import { compact, type JsonObject } from '../json.js';
 import { measurement, paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, rows, type Tool } from '../tooling/tool.js';
 import { scopeClusters, unresolvedClusters } from './clusters.js';
-
-/**
- * This file's own indicator shape (`severity`). The workloads file has a different one
- * (`severityLevel`). A severity absent under both names is `null`, never 0.
- */
-const indicatorSchema = z
-    .looseObject({ name: z.string(), type: z.string().catch(''), severity: z.number().optional().catch(undefined), severityLevel: z.number().optional().catch(undefined) })
-    .transform(({ name, type, severity, severityLevel }) => ({ name, type, severity: severity ?? severityLevel ?? null }));
+import { clustersArg, indicatorSchema } from './shared.js';
 
 const numbers = z.record(z.string(), measurement).catch({});
 
@@ -31,7 +24,8 @@ const entrySchema = z.looseObject({
     container: z
         .looseObject({ name: z.string().catch(''), cpu: numbers, memory: numbers })
         .catch({ name: '', cpu: {}, memory: {} }),
-    workload_indicators: z.array(indicatorSchema).catch([]),
+    /** The audit log fragments name an indicator's severity `severity`. */
+    workload_indicators: z.array(indicatorSchema('severity')).catch([]),
 });
 
 export const endpoints = {
@@ -77,7 +71,7 @@ const listEvents = listTool({
     filters: z.object({
         from: z.iso.datetime().optional().describe('Start, ISO 8601 in UTC, for example 2026-12-01T00:00:00Z. At most 30 days back.'),
         to: z.iso.datetime().optional().describe('End, ISO 8601 in UTC. Default now.'),
-        cluster: z.array(z.string()).optional().describe('Cluster names or UIDs.'),
+        cluster: clustersArg(),
         namespace: z.array(z.string()).optional(),
     }),
     limit: { default: 50, max: 500 },

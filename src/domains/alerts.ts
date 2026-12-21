@@ -9,6 +9,7 @@ import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, jsonDocument, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
 import { type ScopedCluster, scopeClusters, unresolvedClusters } from './clusters.js';
+import { clustersArg, order, type Order } from './shared.js';
 
 /**
  * Filter fields as the model names them. The argument schema and the `field` enum of
@@ -133,7 +134,7 @@ export const endpoints = {
         body: shape<{
             filters?: WireFilterSet;
             excluded_filters?: WireFilterSet;
-            sort?: { by: (typeof SORT_FIELDS)[number]; direction: 'asc' | 'desc' };
+            sort?: { by: (typeof SORT_FIELDS)[number]; direction: Order };
         }>(),
         parse: pageOf(alertSchema),
     }),
@@ -163,9 +164,7 @@ function filterSetArg() {
     const fields = Object.fromEntries(
         FILTER_FIELDS.map((field) => {
             const values = VALUE_ENUMS[field];
-            const item = values === undefined ? z.string() : z.enum(values);
-            const array = z.array(item).max(50).optional();
-            return [field, field === 'cluster' ? array.describe('Cluster names or UIDs.') : array];
+            return [field, field === 'cluster' ? clustersArg(50) : z.array(values === undefined ? z.string() : z.enum(values)).max(50).optional()];
         }),
     ) as Record<FilterField, z.ZodOptional<z.ZodArray<z.ZodString>>>;
     return z.object({ ...fields, acknowledged: z.boolean().optional() });
@@ -225,7 +224,7 @@ const listAlerts = listTool({
         filters: filterSetArg().optional().describe('Keep alerts matching every listed field. Within a field any value matches.'),
         exclude: filterSetArg().optional().describe('Drop alerts matching these. A field cannot appear in both filters and exclude.'),
         sort_by: z.enum(SORT_FIELDS).default('created_at'),
-        order: z.enum(['asc', 'desc']).default('desc'),
+        order: order.default('desc'),
     }),
     limit: { default: 25, max: 200 },
     async run(args, page, { ps }) {

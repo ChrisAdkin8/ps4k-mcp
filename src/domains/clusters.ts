@@ -9,6 +9,7 @@ import type { JsonObject } from '../json.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, lenientArray, measurement, noBody, read, shape, write } from '../perfectscale/endpoint.js';
 import { destructiveTool, listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
+import { clusterArg } from './shared.js';
 
 const clusterSchema = z.looseObject({
     uid: z.string(),
@@ -36,9 +37,6 @@ export const endpoints = {
     }),
     deleteCluster: write({ method: 'DELETE', path: '/clusters/{cluster_uid}', parse: noBody }),
 };
-
-/** The `cluster` argument every cluster-scoped tool uses. */
-export const clusterArg = z.string().min(1).describe('Cluster name or UID. ps_list_clusters shows both.');
 
 /** Echoed at the top of every cluster-scoped result, so the model sees which cluster a name resolved to. */
 export type ClusterRef = { readonly uid: string; readonly name: string };

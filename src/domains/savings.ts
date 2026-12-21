@@ -10,6 +10,7 @@ import { compact, type JsonObject, round } from '../json.js';
 import { CAMEL_BODY, dataOf, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { scopeCluster, scopeClusters, unresolvedClusters } from './clusters.js';
+import { optionalClusterArg, order, type Order } from './shared.js';
 
 const optionalMoney = money.nullish().catch(null);
 const hoursSchema = z.looseObject({ absolute: measurement, pct: measurement }).nullish().catch(null);
@@ -47,7 +48,7 @@ interface Range {
     readonly endDate: string;
 }
 
-type Sort<Field extends string> = { readonly sortBy?: Field; readonly sortOrder?: 'asc' | 'desc' };
+type Sort<Field extends string> = { readonly sortBy?: Field; readonly sortOrder?: Order };
 type Metric = 'totalCost' | 'realizedSavings' | 'realizedSavingsPct' | 'cpuCoreHoursSaved' | 'memoryGbHoursSaved';
 
 export const endpoints = {
@@ -240,7 +241,7 @@ const summary = readTool({
         'Cost that PerfectScale automation saved over a date range, for the whole tenant or narrowed to a cluster, namespace or workload. Counts automated changes only. Amounts are USD.',
     input: z.object({
         ...rangeArgs,
-        cluster: z.string().optional().describe('Cluster name or UID. Omit for the whole tenant.'),
+        cluster: optionalClusterArg('Omit for the whole tenant.'),
         namespace: z.string().optional().describe('Needs cluster.'),
         workload_id: z.string().optional().describe('Needs cluster and namespace. Use an id from ps_realized_savings_breakdown with group_by workload.'),
     }),
@@ -299,7 +300,7 @@ const breakdown = listTool({
                 .map((level) => `${level} needs ${LEVELS[level].needs.join(' and ')}.`)
                 .join(' '),
         ),
-        cluster: z.string().optional().describe(`Cluster name or UID. Only with group_by ${levelsUsing('cluster')}.`),
+        cluster: optionalClusterArg(`Only with group_by ${levelsUsing('cluster')}.`),
         namespace: z.string().optional().describe(`Only with group_by ${levelsUsing('namespace')}.`),
         only: z
             .array(z.string())
@@ -314,7 +315,7 @@ const breakdown = listTool({
             .optional()
             .describe(`Only with group_by ${levelsUsing('workload_type')}.`),
         sort_by: z.enum(SORTS).default('realized_savings'),
-        order: z.enum(['asc', 'desc']).default('desc'),
+        order: order.default('desc'),
     }),
     limit: { default: 25, max: 200 },
     resolve(args, nowMs) {

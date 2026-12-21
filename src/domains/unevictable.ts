@@ -9,7 +9,8 @@ import { fail, ToolError } from '../failure.js';
 import { compact, type JsonObject } from '../json.js';
 import { bodyOf, CAMEL_QUERY, jsonDocument, money, paged, pageOf, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
-import { clusterArg, resolveCluster } from './clusters.js';
+import { resolveCluster } from './clusters.js';
+import { clusterArg, order, type Order } from './shared.js';
 
 const REASONS = [
     'opt_out_annotation',
@@ -77,7 +78,7 @@ export const endpoints = {
         method: 'GET',
         path: '/clusters/{clusterUid}/unevictable-pods',
         dialect: CAMEL_QUERY,
-        query: shape<{ filter?: string; mute?: Mute; sortBy?: 'blockedCostHourly'; sortOrder?: 'asc' | 'desc' }>(),
+        query: shape<{ filter?: string; mute?: Mute; sortBy?: 'blockedCostHourly'; sortOrder?: Order }>(),
         parse: whenReady(pageOf(podRowSchema, snapshotMetaSchema)),
     }),
     getPod: read({
@@ -166,7 +167,7 @@ const listPods = listTool({
         min_blocked_cost_hourly: z.number().min(0).optional().describe('Keep pods blocking at least this much per hour.'),
         labels: z.record(z.string(), z.string()).optional().describe('Keep pods carrying all of these labels.'),
         muted: z.enum(['exclude', 'include', 'only']).default('exclude').describe('How to treat pods whose finding was muted.'),
-        order: z.enum(['asc', 'desc']).default('desc').describe('Direction of the blocked-cost sort.'),
+        order: order.default('desc').describe('Direction of the blocked-cost sort.'),
     }),
     limit: { default: 25, max: 200 },
     async run(args, page, { ps }) {

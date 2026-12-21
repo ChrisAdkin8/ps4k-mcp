@@ -8,28 +8,8 @@ import * as z from 'zod/v4';
 import { compact, type JsonObject, round } from '../json.js';
 import { bodyOf, CAMEL_QUERY, jsonDocument, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
-import { clusterArg, resolveCluster } from './clusters.js';
-
-/**
- * The model uses the same period words as the workloads tools. InfraFit wants ISO 8601
- * durations, so the translation lives here and the model never sees `P2W`.
- */
-const PERIOD_WORDS = ['1h', '4h', '12h', '1d', '3d', '7d', '14d', '28d', '30d', '45d'] as const;
-type PeriodWord = (typeof PERIOD_WORDS)[number];
-
-/** `satisfies` fails the build when a word has no ISO duration or the map has a word the enum lacks. */
-const ISO_PERIOD = {
-    '1h': 'PT1H',
-    '4h': 'PT4H',
-    '12h': 'PT12H',
-    '1d': 'P1D',
-    '3d': 'P3D',
-    '7d': 'P1W',
-    '14d': 'P2W',
-    '28d': 'P4W',
-    '30d': 'P30D',
-    '45d': 'P45D',
-} as const satisfies Record<PeriodWord, string>;
+import { resolveCluster } from './clusters.js';
+import { clusterArg, ISO_PERIOD, PERIOD_WORDS, type PeriodWord } from './shared.js';
 
 type IsoPeriod = (typeof ISO_PERIOD)[PeriodWord];
 
