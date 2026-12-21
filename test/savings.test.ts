@@ -337,6 +337,39 @@ test('money in a currency other than USD is refused, and money without a currenc
     await h.close();
 });
 
+test('a money amount sent as a string counts only when it is a plain decimal, and is otherwise missing, never 0', async () => {
+    const h = await connect();
+    const range = { start_date: '2026-09-01', end_date: '2026-10-01' };
+    h.fake.seed('POST /realized-savings/clusters', [
+        { clusterUid: PROD, name: 'blank', totalCost: usd(''), realizedSavings: usd(' '), realizedSavingsPct: 1 },
+        { clusterUid: PROD, name: 'other notations', totalCost: usd('0x10'), realizedSavings: usd('1e3'), realizedSavingsPct: 2 },
+        { clusterUid: PROD, name: 'not a number', totalCost: usd('1,200.50'), realizedSavings: usd('12.5 USD'), realizedSavingsPct: 3 },
+        { clusterUid: PROD, name: 'plain decimals', totalCost: usd('1200.50'), realizedSavings: usd('-7'), realizedSavingsPct: 4 },
+        { clusterUid: PROD, name: 'numbers', totalCost: usd(0), realizedSavings: usd(3.25), realizedSavingsPct: 5 },
+    ]);
+    const table = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'cluster' });
+    assert.deepEqual(table.json?.rows, [
+        { cluster_uid: PROD, name: 'blank', realized_savings_pct: 1 },
+        { cluster_uid: PROD, name: 'other notations', realized_savings_pct: 2 },
+        { cluster_uid: PROD, name: 'not a number', realized_savings_pct: 3 },
+        { cluster_uid: PROD, name: 'plain decimals', total_cost: 1200.5, realized_savings: -7, realized_savings_pct: 4 },
+        { cluster_uid: PROD, name: 'numbers', total_cost: 0, realized_savings: 3.25, realized_savings_pct: 5 },
+    ]);
+
+    h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, automatedCost: usd('') } });
+    const optional = await h.call('ps_realized_savings_summary', range);
+    assert.deepEqual([optional.json?.total_cost, optional.json?.automated_cost, optional.json?.not_automated_cost], [1200.5, undefined, 400.5]);
+
+    h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, realizedSavings: usd('') } });
+    const required = await h.call('ps_realized_savings_summary', { start_date: '2026-10-01', end_date: '2026-11-01' });
+    assert.equal(
+        required.text,
+        'PerfectScale answered POST /realized-savings/summary in a shape this server does not understand (at $.data.realizedSavings.amount). The server needs an update. Do not retry.',
+        'a summary without its realized savings fails as it does when the field is absent',
+    );
+    await h.close();
+});
+
 test('resolveRange and scopeOf are pure rules', () => {
     assert.deepEqual(resolveRange({}, Date.parse('2026-03-01T23:59:00Z')), { startDate: '2026-01-31', endDate: '2026-03-02' });
     assert.deepEqual(resolveRange({ start_date: '2026-01-01', end_date: '2026-02-01' }, 0), { startDate: '2026-01-01', endDate: '2026-02-01' });
