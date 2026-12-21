@@ -178,6 +178,45 @@ test('a second 401 means the credentials are rejected, and wrong credentials fai
     assert.equal(wrong.count('GET /alerts/summary'), 0);
 });
 
+const AUTH = 'POST /auth/public_auth';
+
+test('an auth call carries no bearer token, and a refused one is judged by its status alone, without a refresh', async () => {
+    const cases: readonly (readonly [number, Failure])[] = [
+        [400, { kind: 'credentials_rejected' }],
+        [401, { kind: 'credentials_rejected' }],
+        [403, { kind: 'forbidden', effect: 'read' }],
+        [404, { kind: 'unavailable', status: 404, retryable: false }],
+        [422, { kind: 'unavailable', status: 422, retryable: false }],
+        [500, { kind: 'unavailable', status: 500, retryable: true }],
+    ];
+    for (const [status, failure] of cases) {
+        const { fake, ps, logLines } = setup();
+        fake.failNext(AUTH, { status, body: { message: `refused for client_secret=${SECRET}`, detail: 'refused', code: 'echo', retryable: true } });
+        assert.deepEqual(await failureOf(ps.read(summary, {})), failure, `auth ${status}`);
+        assert.deepEqual(fake.requests.map((request) => [request.operation, request.authorization]), [[AUTH, null]], `auth ${status} is one request without a bearer`);
+        assert.deepEqual(logLines.filter((line) => line.includes('refused')), [], `the body of auth ${status} reaches no log line`);
+    }
+});
+
+test('an auth call answered 429 waits as a data call does, within the same deadline as the data call after it', async () => {
+    const { clock, fake, ps } = setup();
+    fake.failNext(AUTH, { status: 429, body: { message: 'slow down' }, headers: { 'Retry-After': '7' } });
+    assert.equal((await ps.read(summary, {})).value.active.waste, 7);
+    assert.deepEqual(clock.sleeps, [7_250]);
+    assert.deepEqual(fake.requests.map((request) => request.operation), [AUTH, AUTH, 'GET /alerts/summary']);
+
+    const late = setup();
+    late.fake.failNext(AUTH, { status: 429, body: { message: 'slow down' }, headers: { 'Retry-After': '20' } });
+    late.fake.failNext('GET /alerts/summary', { status: 429, body: { message: 'slow down' }, headers: { 'Retry-After': '20' } });
+    assert.deepEqual(await failureOf(late.ps.read(summary, {})), { kind: 'throttled', retryInSeconds: 20 });
+    assert.deepEqual(late.clock.sleeps, [20_250], 'the second wait would end after the 30 s the call may wait');
+
+    const far = setup();
+    far.fake.failNext(AUTH, { status: 429, body: { message: 'slow down' }, headers: { 'Retry-After': '120' } });
+    assert.deepEqual(await failureOf(far.ps.read(summary, {})), { kind: 'throttled', retryInSeconds: 120 });
+    assert.equal(far.fake.requests.length, 1);
+});
+
 test('a short wait for the rate window is slept through, a long one fails without sending', async () => {
     const { clock, fake, ps } = setup({ policy: { cacheTtlMs: 1 } });
     for (let i = 0; i < 9; i++) {

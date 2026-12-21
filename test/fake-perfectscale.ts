@@ -209,6 +209,8 @@ export class FakePerfectScale {
         }
 
         if (key === 'POST /auth/public_auth') {
+            const refusal = this.#faults.get(key)?.shift();
+            if (refusal !== undefined) return this.#fault(refusal, authorization);
             const sent = (body ?? {}) as { client_id?: unknown; client_secret?: unknown };
             if (sent.client_id !== this.#credentials.clientId || sent.client_secret !== this.#credentials.clientSecret) {
                 return this.#error(401, { message: 'Invalid credentials' }, authorization);
@@ -223,11 +225,7 @@ export class FakePerfectScale {
         if (expiresAt === undefined || now >= expiresAt) return this.#error(401, { message: 'Unauthorized' }, authorization);
 
         const fault = this.#faults.get(key)?.shift();
-        if (fault !== undefined) {
-            return fault.status >= 400
-                ? this.#error(fault.status, fault.body, authorization, fault.headers)
-                : this.#json(fault.status, fault.body, fault.headers);
-        }
+        if (fault !== undefined) return this.#fault(fault, authorization);
         return this.#route(key, operation, paramsOf(operation.path, path), query, body, authorization);
     }
 
@@ -253,7 +251,7 @@ export class FakePerfectScale {
         this.#responses.set(operation, body);
     }
 
-    /** The next request to `operation` gets this response instead of data. */
+    /** The next request to `operation` gets this response instead of data. `'POST /auth/public_auth'` takes one too, in place of a token. */
     failNext(operation: string, fault: FakeFault): void {
         this.#faults.set(operation, [...(this.#faults.get(operation) ?? []), fault]);
     }
@@ -376,6 +374,10 @@ export class FakePerfectScale {
             case 'none':
                 return {};
         }
+    }
+
+    #fault(fault: FakeFault, authorization: string | null): Response {
+        return fault.status >= 400 ? this.#error(fault.status, fault.body, authorization, fault.headers) : this.#json(fault.status, fault.body, fault.headers);
     }
 
     #json(status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): Response {
