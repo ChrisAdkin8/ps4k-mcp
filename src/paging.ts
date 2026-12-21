@@ -74,9 +74,10 @@ function canonical(value: unknown): unknown {
 
 /**
  * Identity of one logical query. It is a hash of the tool name and every argument except
- * `cursor`, in canonical order. A cursor carries it, so a cursor replayed with different
- * filters, sort or limit is rejected with an instruction instead of returning a page of some
- * other list.
+ * `cursor`, in canonical order. The caller passes the arguments after a list tool's `resolve`
+ * has filled in the defaults that depend on the clock. A cursor carries it, so a cursor replayed
+ * with different filters, sort or limit, or under a default date range that has moved on, is
+ * rejected with an instruction instead of returning a page of some other list.
  */
 export function fingerprint(toolName: string, args: Readonly<Record<string, unknown>>): string {
     const { cursor: _cursor, ...rest } = args;

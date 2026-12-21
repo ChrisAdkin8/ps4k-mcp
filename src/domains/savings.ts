@@ -317,6 +317,10 @@ const breakdown = listTool({
         order: z.enum(['asc', 'desc']).default('desc'),
     }),
     limit: { default: 25, max: 200 },
+    resolve(args, nowMs) {
+        const range = resolveRange(args, nowMs);
+        return { ...args, start_date: range.startDate, end_date: range.endDate };
+    },
     async run(args, page, { ps, now }) {
         const range = resolveRange(args, now());
         const sortOrder = args.order;

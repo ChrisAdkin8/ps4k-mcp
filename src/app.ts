@@ -101,12 +101,13 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
     const ps = env.ps.forCall();
     const now = (): number => deps.clock.now();
     const started = now();
-    const print = fingerprint(tool.name, args);
     const failureContext = (): FailureContext => ({ toolName: tool.name, cacheTtlSeconds: config.policy.cacheTtlMs / 1000, requestsSent: ps.requestsSent() });
     try {
+        const resolved = tool.kind === 'list' ? tool.resolve(args, started) : args;
+        const print = fingerprint(tool.name, resolved);
         const output =
             tool.kind === 'list'
-                ? await tool.invoke(args, { limit: args.limit as number, at: decodeCursor(args.cursor as string | undefined, print) }, { ps, now })
+                ? await tool.invoke(resolved, { limit: args.limit as number, at: decodeCursor(args.cursor as string | undefined, print) }, { ps, now })
                 : await tool.invoke(args, { ps, now });
         deps.log('info', 'tool_call', {
             tool: tool.name,

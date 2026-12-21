@@ -80,6 +80,8 @@ export type Tool =
     | (ToolMeta & {
           readonly kind: 'list';
           readonly access: 'read';
+          /** The arguments with every clock-dependent default filled in. The cursor fingerprint covers the result, and `invoke` receives it. */
+          readonly resolve: (args: Readonly<Record<string, unknown>>, nowMs: number) => Readonly<Record<string, unknown>>;
           readonly invoke: (args: Readonly<Record<string, unknown>>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
       });
 
@@ -134,6 +136,12 @@ export function listTool<Filters extends z.ZodObject>(spec: {
     readonly description: string;
     readonly filters: Filters;
     readonly limit: { readonly default: number; readonly max: number };
+    /**
+     * Fills in arguments whose default depends on the clock, such as a date range that ends
+     * today. A cursor then belongs to the resolved arguments, so it cannot continue a list
+     * under a default that has moved on since.
+     */
+    readonly resolve?: (args: z.output<Filters>, nowMs: number) => z.output<Filters>;
     readonly run: (args: z.output<Filters>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
 }): Tool {
     const { default: fallback, max } = spec.limit;
@@ -150,6 +158,7 @@ export function listTool<Filters extends z.ZodObject>(spec: {
         description: spec.description,
         access: 'read',
         input,
+        resolve: (args, nowMs) => spec.resolve?.(args as z.output<Filters>, nowMs) ?? args,
         invoke: (args, page, env) => spec.run(args as z.output<Filters>, page, env),
     };
 }
