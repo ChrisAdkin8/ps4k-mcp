@@ -11,7 +11,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createApp } from '../src/app.js';
 import { type Config, Secret } from '../src/config.js';
 import { createLogger, createRedactor } from '../src/log.js';
-import { createTestClock, FakePerfectScale, type TestClock } from './fake-perfectscale.js';
+import { createTestClock, type FakeRateHeaders, FakePerfectScale, type TestClock } from './fake-perfectscale.js';
 
 export const TEST_SECRET = 'test-client-secret-9f3a';
 
@@ -51,10 +51,12 @@ export function testConfig(overrides?: Partial<Pick<Config, 'allowDestructive' |
 export interface ConnectOptions extends NonNullable<Parameters<typeof testConfig>[0]> {
     readonly echoCredentials?: boolean;
     readonly tokenTtlSeconds?: number;
+    readonly rateHeaders?: FakeRateHeaders;
+    readonly limitPerMinute?: number;
 }
 
 export async function connect(options: ConnectOptions = {}): Promise<Harness> {
-    const { echoCredentials, tokenTtlSeconds, ...overrides } = options;
+    const { echoCredentials, tokenTtlSeconds, rateHeaders, limitPerMinute, ...overrides } = options;
     const config = testConfig(overrides);
     const clock = createTestClock();
     const fake = new FakePerfectScale({
@@ -62,6 +64,8 @@ export async function connect(options: ConnectOptions = {}): Promise<Harness> {
         credentials: { clientId: config.upstream.clientId, clientSecret: TEST_SECRET },
         ...(echoCredentials === undefined ? {} : { echoCredentials }),
         ...(tokenTtlSeconds === undefined ? {} : { tokenTtlSeconds }),
+        ...(rateHeaders === undefined ? {} : { rateHeaders }),
+        ...(limitPerMinute === undefined ? {} : { limitPerMinute }),
     });
     const logLines: string[] = [];
     const redactor = createRedactor([config.upstream.clientSecret]);

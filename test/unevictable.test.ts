@@ -93,6 +93,43 @@ test('a snapshot still processing (202) says so and is not cached', async () => 
     await h.close();
 });
 
+test('a snapshot that failed processing (422) is not blamed on the arguments, and the retry advice follows the problem body', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed(PODS, [pod('p1', '1', 'strict_affinity')]);
+    h.fake.respond(POD, pod('p1', '1', 'strict_affinity'));
+    const problem = { type: 'about:blank', title: 'Unprocessable Entity', status: 422, code: 'snapshot_processing_failed', detail: 'snapshot processing failed' };
+    const head = 'PerfectScale could not process the unevictable-pods snapshot (422 snapshot_processing_failed): snapshot processing failed.';
+
+    h.fake.failNext(PODS, { status: 422, body: { ...problem, retryable: false } });
+    const failed = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.equal(failed.isError, true);
+    assert.equal(failed.text, `${head} The arguments are not the cause, and retrying the same call is unlikely to help.`);
+
+    h.fake.failNext(PODS, { status: 422, body: { ...problem, retryable: true } });
+    const retryable = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.equal(retryable.text, `${head} PerfectScale marks this as retryable, so the same call may succeed later. Each retry costs one API request.`);
+
+    h.fake.failNext(POD, { status: 422, body: { message: 'processing failed' } });
+    const plain = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });
+    assert.equal(
+        plain.text,
+        'PerfectScale could not process the unevictable-pods snapshot (422): processing failed. The arguments are not the cause. PerfectScale did not say whether a retry can help.',
+    );
+
+    h.fake.failNext(PODS, { status: 400, body: { type: 'about:blank', title: 'Bad Request', status: 400, code: 'filter_key_not_supported', retryable: false, detail: 'filter key reasonCode is not supported' } });
+    const invalid = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.equal(
+        invalid.text,
+        'PerfectScale rejected the request (400 filter_key_not_supported): filter key reasonCode is not supported. Correct the arguments and call ps_list_unevictable_pods again.',
+    );
+
+    const ready = await h.call('ps_list_unevictable_pods', { cluster: PROD });
+    assert.equal(ready.json?.returned, 1);
+    assert.equal(h.fake.count(PODS), 4);
+    await h.close();
+});
+
 test('ps_get_unevictable_pod returns the pod as received, with its nulls and empty values', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);

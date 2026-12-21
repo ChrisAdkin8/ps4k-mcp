@@ -3,7 +3,8 @@ import { test } from 'node:test';
 
 import { describeFailure, type Failure, failureFromUpstream } from '../src/failure.js';
 
-const CONTEXT = { toolName: 'ps_realized_savings_summary', cacheTtlSeconds: 300 };
+const CONTEXT = { toolName: 'ps_realized_savings_summary', cacheTtlSeconds: 300, requestsSent: 0 };
+const AFTER_TWO_REQUESTS = { ...CONTEXT, cacheTtlSeconds: 90, requestsSent: 2 };
 const asIs = (text: string): string => text;
 
 test('an RFC 9457 problem keeps its code and detail', () => {
@@ -14,7 +15,7 @@ test('an RFC 9457 problem keeps its code and detail', () => {
             retryAfterSeconds: null,
             body: { type: 'about:blank', title: 'Unprocessable', status: 422, code: 'partial_month_range', retryable: false, detail: 'Use startDate 2026-04-01.' },
         }, asIs),
-        { kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01.' },
+        { kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01.', retryable: false },
     );
 });
 
@@ -26,14 +27,14 @@ test('field errors are joined into the detail', () => {
             retryAfterSeconds: null,
             body: { message: 'Invalid request', error: { field: 'from', message: 'cannot be in the future' }, errors: [{ field: 'to', message: 'must be UTC' }] },
         }, asIs),
-        { kind: 'rejected', status: 400, code: null, detail: 'Invalid request. from: cannot be in the future. to: must be UTC' },
+        { kind: 'rejected', status: 400, code: null, detail: 'Invalid request. from: cannot be in the future. to: must be UTC', retryable: null },
     );
 });
 
 test('a plain body with a string error keeps both strings', () => {
     assert.deepEqual(
         failureFromUpstream({ effect: 'read', status: 400, retryAfterSeconds: null, body: { message: 'Bad request', error: 'invalid sort field' } }, asIs),
-        { kind: 'rejected', status: 400, code: null, detail: 'Bad request. invalid sort field' },
+        { kind: 'rejected', status: 400, code: null, detail: 'Bad request. invalid sort field', retryable: null },
     );
 });
 
@@ -41,7 +42,7 @@ test('the detail is scrubbed before it is cut to 600 characters', () => {
     const scrub = (text: string): string => text.replaceAll('hunter2-secret', '[redacted]');
     assert.deepEqual(
         failureFromUpstream({ effect: 'read', status: 400, retryAfterSeconds: null, body: { message: `${'x'.repeat(590)} hunter2-secret` } }, scrub),
-        { kind: 'rejected', status: 400, code: null, detail: `${'x'.repeat(590)} [redacted` },
+        { kind: 'rejected', status: 400, code: null, detail: `${'x'.repeat(590)} [redacted`, retryable: null },
     );
 });
 
@@ -51,9 +52,12 @@ test('status classes map to their kinds', () => {
     assert.deepEqual(at(401), { kind: 'credentials_rejected' });
     assert.deepEqual(at(403, null, 'write'), { kind: 'forbidden', effect: 'write' });
     assert.deepEqual(at(404, { message: 'Cluster not found' }), { kind: 'not_found', what: 'Cluster not found', hint: null });
-    assert.deepEqual(at(429), { kind: 'rate_limited', retryInSeconds: 17 });
+    assert.deepEqual(at(429), { kind: 'throttled', retryInSeconds: 17 });
     assert.deepEqual(at(503, { code: 'unavailable', retryable: false }), { kind: 'unavailable', status: 503, retryable: false });
     assert.deepEqual(at(502, '<html>'), { kind: 'unavailable', status: 502, retryable: true });
+    assert.deepEqual(at(409, { message: 'Conflict' }), { kind: 'unavailable', status: 409, retryable: false });
+    assert.deepEqual(at(409, { code: 'busy', retryable: true }), { kind: 'unavailable', status: 409, retryable: true });
+    assert.deepEqual(at(408), { kind: 'unavailable', status: 408, retryable: true });
 });
 
 test('describeFailure tells the model what to do next', () => {
@@ -63,7 +67,11 @@ test('describeFailure tells the model what to do next', () => {
     );
     assert.equal(
         describeFailure({ kind: 'rate_limited', retryInSeconds: 41 }, CONTEXT),
-        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 41 seconds. Nothing was sent. Results fetched in the last 5 minutes are cached, so repeating an earlier call or following a next_cursor is still free.',
+        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 41 seconds. Nothing was sent. Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'rate_limited', retryInSeconds: 1 }, AFTER_TWO_REQUESTS),
+        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 1 second. This call stopped after 2 requests, and its next one was not sent. Responses are cached for up to 90 seconds, so repeating a call made in that time is normally still free.',
     );
     assert.equal(
         describeFailure({ kind: 'not_found', what: 'PerfectScale has no cluster named "x"', hint: 'Known clusters: a (1)' }, CONTEXT),

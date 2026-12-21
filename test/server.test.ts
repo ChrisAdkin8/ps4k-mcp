@@ -84,23 +84,80 @@ test('an expired token is refreshed and a 401 is retried once', async () => {
     await h.close();
 });
 
+const RATE_LIMIT = 'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server).';
+const CACHED = 'Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.';
+
 test('an exhausted budget fails fast with the reset time and sends nothing', async () => {
-    const h = await connect({ policy: { ...POLICY, cacheTtlMs: 1, maxWaitMs: 5_000 } });
+    const h = await connect({ policy: { ...POLICY, maxWaitMs: 5_000 } });
     h.fake.seedClusters(MANY);
-    for (let i = 0; i < 9; i++) {
-        const ok = await h.call('ps_list_clusters');
-        assert.equal(ok.isError, false);
-        h.clock.advance(1);
-    }
-    const sentBefore = h.fake.requests.length;
-    const result = await h.call('ps_list_clusters');
+    h.fake.seed('POST /alerts', []);
+    await h.call('ps_list_clusters');
+    for (let limit = 1; limit <= 8; limit++) assert.equal((await h.call('ps_list_alerts', { limit })).isError, false);
+    assert.equal(h.fake.requests.length, 10);
+    const result = await h.call('ps_alert_summary');
     assert.equal(result.isError, true);
-    assert.equal(
-        result.text,
-        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 61 seconds. Nothing was sent. Results fetched in the last 1 minutes are cached, so repeating an earlier call or following a next_cursor is still free.',
-    );
-    assert.equal(h.fake.requests.length, sentBefore);
+    assert.equal(result.text, `${RATE_LIMIT} The next request is possible in 61 seconds. Nothing was sent. ${CACHED}`);
+    assert.equal(h.fake.requests.length, 10);
+
+    const cached = await h.call('ps_list_clusters');
+    assert.equal(cached.isError, false, 'a call made in the last 5 minutes is still answered');
+    assert.equal(h.fake.requests.length, 10);
     await h.close();
+});
+
+test('a call refused for the rate limit says that nothing was sent only when the call sent nothing', async () => {
+    const h = await connect({ policy: { ...POLICY, maxWaitMs: 5_000 } });
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed('POST /alerts', []);
+    for (let limit = 1; limit <= 8; limit++) await h.call('ps_list_alerts', { limit });
+    assert.equal(h.fake.requests.length, 9);
+
+    const partial = await h.call('ps_get_cluster', { cluster: PROD });
+    assert.equal(partial.isError, true);
+    assert.equal(partial.text, `${RATE_LIMIT} The next request is possible in 61 seconds. This call stopped after 1 request, and its next one was not sent. ${CACHED}`);
+    assert.deepEqual(
+        h.fake.requests.slice(9).map((request) => request.operation),
+        ['GET /clusters'],
+    );
+
+    const refused = await h.call('ps_get_cluster', { cluster: PROD });
+    assert.equal(refused.text, `${RATE_LIMIT} The next request is possible in 61 seconds. Nothing was sent. ${CACHED}`);
+    assert.equal(h.fake.requests.length, 10);
+    await h.close();
+});
+
+test('a 429 without any header is reported as a refusal by PerfectScale, and the next call is refused here without sending', async () => {
+    const h = await connect({ rateHeaders: 'none', limitPerMinute: 2 });
+    h.fake.seedClusters(CLUSTERS);
+    assert.equal((await h.call('ps_list_clusters')).isError, false);
+    const throttled = await h.call('ps_alert_summary');
+    assert.equal(throttled.isError, true);
+    assert.equal(throttled.text, `PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 60 seconds. ${CACHED}`);
+    assert.equal(h.fake.requests.length, 3);
+
+    const held = await h.call('ps_list_alert_rules');
+    assert.equal(held.text, `${RATE_LIMIT} The next request is possible in 61 seconds. Nothing was sent. ${CACHED}`);
+    assert.equal(h.fake.requests.length, 3);
+    await h.close();
+});
+
+test('the instructions give the cache time and say that next_cursor can cost a request', async () => {
+    const h = await connect();
+    assert.equal(
+        h.client.getInstructions(),
+        [
+            'PerfectScale for Kubernetes: cost, waste, resilience and automation data per cluster.',
+            'Start with ps_list_clusters. Every cluster argument takes a cluster name or UID.',
+            'PerfectScale allows 10 API requests per minute for this whole server. Responses are cached for up to 5 minutes, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.',
+            'Prefer filters and sort_by over paging through everything. To continue a list, pass next_cursor as cursor and keep every other argument unchanged.',
+            'Money is USD.',
+        ].join('\n'),
+    );
+    await h.close();
+
+    const short = await connect({ policy: { ...POLICY, cacheTtlMs: 90_000 } });
+    assert.match(short.client.getInstructions() ?? '', /Responses are cached for up to 90 seconds, so repeating a call within that time is normally free\./);
+    await short.close();
 });
 
 test('a short wait for the window is slept through and meta reports the budget', async () => {
@@ -130,6 +187,10 @@ test('one tool call waits at most the configured time in total, across all of it
     const result = await h.call('ps_get_cluster', { cluster: PROD });
     assert.equal(result.isError, true, result.text);
     assert.deepEqual(h.clock.sleeps, [20_241], 'the wait for the window is the only wait, because a second one of 15 s would pass 30 s in total');
+    assert.equal(
+        result.text,
+        'PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 15 seconds. Responses are cached for up to 0.001 seconds, so repeating a call made in that time is normally still free.',
+    );
     assert.equal(h.fake.count('GET /clusters/{cluster_uid}'), 1);
     await h.close();
 });
@@ -140,7 +201,7 @@ test('a 429 from upstream is honoured', async () => {
     h.fake.failNext('GET /clusters', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '45' } });
     const result = await h.call('ps_list_clusters');
     assert.equal(result.isError, true);
-    assert.match(result.text, /^PerfectScale rate limit reached .* The next request is possible in 45 seconds\./);
+    assert.equal(result.text, `PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 45 seconds. ${CACHED}`);
     assert.equal(h.fake.count('GET /clusters'), 1);
     await h.close();
 });
@@ -196,6 +257,21 @@ test('each error-body dialect and status reaches the model as an instruction', a
 
     h.fake.failNext(op, { status: 500, body: { code: 'internal_error', retryable: false, title: 'Internal' } });
     assert.equal((await call()).text, 'PerfectScale failed with HTTP 500. Retrying the same call is unlikely to help.');
+
+    h.fake.failNext(op, { status: 422, body: { type: 'about:blank', title: 'Unprocessable Entity', status: 422, code: 'report_rebuilding', retryable: true, detail: 'The report is being rebuilt' } });
+    assert.equal(
+        (await call()).text,
+        'PerfectScale rejected the request (422 report_rebuilding): The report is being rebuilt. PerfectScale marks this as retryable, so the same call may succeed later. Each retry costs one API request.',
+    );
+
+    for (const status of [405, 409, 413]) {
+        h.fake.failNext(op, { status, body: { message: 'nope' } });
+        assert.equal((await call()).text, `PerfectScale failed with HTTP ${status}. Retrying the same call is unlikely to help.`);
+    }
+    h.fake.failNext(op, { status: 409, body: { type: 'about:blank', title: 'Conflict', status: 409, code: 'busy', retryable: true } });
+    assert.equal((await call()).text, 'PerfectScale failed with HTTP 409. One retry later may succeed, and it costs one API request.');
+    h.fake.failNext(op, { status: 408, body: { message: 'Request Timeout' } });
+    assert.equal((await call()).text, 'PerfectScale failed with HTTP 408. One retry later may succeed, and it costs one API request.');
 
     h.fake.failNext(op, { status: 200, body: { data: { name: 'x' } } });
     assert.equal(
