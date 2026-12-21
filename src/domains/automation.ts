@@ -49,7 +49,7 @@ export const endpoints = {
  * When, where, which workload and container, what was executed, its state, and the CPU and
  * memory request and limit before and after. Pure.
  */
-export function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
+function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
     const { cpu, memory } = entry.container;
     const change = (before: number | null | undefined, after: number | null | undefined): JsonObject | undefined =>
         before == null && after == null ? undefined : { before, after };

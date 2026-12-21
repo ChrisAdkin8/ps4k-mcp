@@ -102,7 +102,7 @@ export const notExposed = {
         'Same pods as unevictable-pods with fewer filter keys (no reasonCode). ps_list_unevictable_pods reads unevictable-pods and projects compact rows.',
 } as const;
 
-export interface UnevictableFilter {
+interface UnevictableFilter {
     readonly namespace?: readonly string[] | undefined;
     readonly reason?: readonly string[] | undefined;
     readonly node_group?: readonly string[] | undefined;
@@ -142,7 +142,7 @@ export function filterExpression(filter: UnevictableFilter): string | undefined 
 }
 
 /** Pod, namespace, owning workload, node group, reason codes, blocked cost per hour, blocked nodes, muted. Pure. */
-export function podRow(row: z.output<typeof podRowSchema>): JsonObject {
+function podRow(row: z.output<typeof podRowSchema>): JsonObject {
     return compact({
         id: row.id,
         name: row.name,

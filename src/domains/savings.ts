@@ -42,7 +42,7 @@ const rowSchema = z.looseObject({
 
 type SavingsRow = z.output<typeof rowSchema>;
 
-export interface Range {
+interface Range {
     readonly startDate: string;
     readonly endDate: string;
 }
@@ -98,7 +98,7 @@ export const endpoints = {
  * arguments. A namespace without a cluster, or a workload without a namespace, is not a scope
  * and cannot be constructed.
  */
-export type SavingsScope =
+type SavingsScope =
     | { readonly level: 'tenant' }
     | { readonly level: 'cluster'; readonly clusterUid: string }
     | { readonly level: 'namespace'; readonly clusterUid: string; readonly namespace: string }
@@ -149,7 +149,7 @@ export function resolveRange(args: { readonly start_date?: string | undefined; r
 }
 
 /** Money as a number, hours saved as `{ saved, pct }`, snake_case keys. Pure. */
-export function savingsRow(row: SavingsRow): JsonObject {
+function savingsRow(row: SavingsRow): JsonObject {
     const hours = (value: SavingsRow['cpuCoreHoursSaved']): JsonObject | undefined =>
         value == null ? undefined : { saved: round(value.absolute), pct: value.pct };
     return compact({
@@ -222,7 +222,7 @@ function levelsUsing(name: LevelArg): string {
  * The arguments `level` needs, as the table says. Fails with kind `usage` when one is missing,
  * or when an argument is given that has no effect at this level. Pure.
  */
-export function levelArgs<L extends Level>(level: L, args: { readonly [Name in LevelArg]?: unknown }): Needed<L> {
+function levelArgs<L extends Level>(level: L, args: { readonly [Name in LevelArg]?: unknown }): Needed<L> {
     const needs: readonly LevelArg[] = LEVELS[level].needs;
     if (needs.some((name) => args[name] === undefined)) fail({ kind: 'usage', message: `group_by ${level} needs ${needs.join(' and ')}.` });
     for (const name of LEVEL_ARGS) {

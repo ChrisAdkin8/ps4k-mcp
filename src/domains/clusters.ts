@@ -24,7 +24,7 @@ const clusterDetailSchema = clusterSchema.extend({
     emission: z.record(z.string(), measurement).optional().catch(undefined),
 });
 
-export type Cluster = z.output<typeof clusterSchema>;
+type Cluster = z.output<typeof clusterSchema>;
 
 export const endpoints = {
     /** A cluster row without a UID cannot be addressed, so it is dropped instead of failing the list. */

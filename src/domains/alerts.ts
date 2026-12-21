@@ -175,7 +175,7 @@ function filterSetArg() {
 type FilterSet = z.output<ReturnType<typeof filterSetArg>>;
 
 /** Model-facing filter set to wire filter set. Cluster names are resolved before this is called. Pure. */
-export function toWireFilters(filters: Readonly<Record<string, unknown>> | undefined): WireFilterSet | undefined {
+function toWireFilters(filters: Readonly<Record<string, unknown>> | undefined): WireFilterSet | undefined {
     if (filters === undefined) return undefined;
     const wire: Record<string, unknown> = {};
     for (const field of FILTER_FIELDS) {
@@ -197,7 +197,7 @@ async function withClusterUids(
 }
 
 /** Identity, where it fired, severity, status, indicator, the budget of a budget alert, who acknowledged it, first and last seen. Pure. */
-export function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
+function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
     const { name, level, threshold, current_value } = alert.metadata ?? {};
     return compact({
         id: alert.id,

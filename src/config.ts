@@ -93,7 +93,6 @@ export interface Policy {
     /** Longest one tool call sleeps for rate budget in total before failing fast. */
     readonly maxWaitMs: number;
     readonly maxResultChars: number;
-    /** Fixed, not configurable: 60 s per upstream request, 32 cached responses. */
     readonly requestTimeoutMs: number;
     readonly cacheEntries: number;
 }

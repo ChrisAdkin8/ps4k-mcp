@@ -109,7 +109,7 @@ export const endpoints = {
  * or the titles of the Karpenter changes). Drops labels, the node type inventory and both
  * NodePool documents. Pure.
  */
-export function nodeGroupRow(group: NodeGroup): JsonObject {
+function nodeGroupRow(group: NodeGroup): JsonObject {
     const { recommendations: rec } = group;
     const usage = (stats: { requested: Record<string, number | null>; used: Record<string, number | null> }, key: string): JsonObject => ({
         requested: round(stats.requested[key] ?? null, 3),
