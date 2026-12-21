@@ -113,7 +113,7 @@ function authFailure(status: number, retryInSeconds: number): Failure {
     if (status === 400 || status === 401) return { kind: 'credentials_rejected' };
     if (status === 403) return { kind: 'forbidden', effect: 'read' };
     if (status === 429) return { kind: 'throttled', retryInSeconds };
-    return { kind: 'unavailable', status, retryable: status >= 500 };
+    return { kind: 'unavailable', status, retryable: status >= 500 || status === 408 };
 }
 
 /** The loose runtime view of `InputOf<E>`. The generic signatures above keep callers precise. */
