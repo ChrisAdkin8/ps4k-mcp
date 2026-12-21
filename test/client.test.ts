@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import * as z from 'zod/v4';
 
@@ -8,7 +9,7 @@ import { createLogger, createRedactor } from '../src/log.js';
 import { FIRST } from '../src/paging.js';
 import { PerfectScale } from '../src/perfectscale/client.js';
 import { CAMEL_QUERY, dataOf, noBody, paged, pageOf, read, shape, SNAKE_BODY, write } from '../src/perfectscale/endpoint.js';
-import { createTestClock, FakePerfectScale, type FakeRateHeaders } from './fake-perfectscale.js';
+import { createTestClock, FakePerfectScale, type FakeRateHeaders, serveFake } from './fake-perfectscale.js';
 
 const SECRET = 'client-secret-for-client-tests';
 const POLICY: Policy = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 };
@@ -408,6 +409,46 @@ test('a gateway with its own window that reports only a count is never sent more
     assert.deepEqual(clock.sleeps, [4_250], 'the client held back from 10:43:03 to the end of its own window at 10:43:07');
     assert.equal(fake.requests.length, 17, 'seven in the gateway window to 10:43:00, then three in the client window and seven after it, ten in the gateway window to 10:44:00');
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
+});
+
+test('the real fetch follows no redirect, so neither the client secret nor the access token reaches the address it names', async () => {
+    const received: string[] = [];
+    const elsewhere = createServer((request, response) => {
+        received.push(`${request.method} ${request.url}`);
+        response.writeHead(500).end();
+    });
+    await new Promise<void>((resolve) => elsewhere.listen(0, '127.0.0.1', resolve));
+    const address = elsewhere.address();
+    const location = `http://127.0.0.1:${typeof address === 'object' && address !== null ? address.port : 0}/elsewhere`;
+
+    const clock = { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) };
+    const fake = new FakePerfectScale({ clock, credentials: { clientId: 'id', clientSecret: SECRET } });
+    fake.respond('GET /alerts/summary', { data: { active: { resilience: 3, cost: 1, waste: 7 } } });
+    const upstream = await serveFake(fake);
+    const logLines: string[] = [];
+    const redactor = createRedactor([new Secret(SECRET)]);
+    const ps = new PerfectScale({
+        upstream: { baseUrl: new URL(upstream.baseUrl), clientId: 'id', clientSecret: new Secret(SECRET) },
+        policy: POLICY,
+        fetch: globalThis.fetch,
+        clock,
+        log: createLogger((line) => logLines.push(line), redactor),
+        redactor,
+    });
+    try {
+        fake.failNext(AUTH, { status: 307, body: null, headers: { location } });
+        const atAuth = await failureOf(ps.read(summary, {}));
+        fake.failNext('GET /alerts/summary', { status: 308, body: null, headers: { location } });
+        const atData = await failureOf(ps.read(summary, {}));
+
+        assert.deepEqual(received, [], 'the address the redirects name received nothing');
+        assert.deepEqual([atAuth, atData], [{ kind: 'redirected', status: 307 }, { kind: 'redirected', status: 308 }]);
+        assert.deepEqual(fake.requests.map((request) => request.operation), [AUTH, AUTH, 'GET /alerts/summary']);
+        assert.equal(logLines.join('').includes('elsewhere'), false, 'no log line carries the redirect target');
+    } finally {
+        await upstream.close();
+        await new Promise((resolve) => elsewhere.close(resolve));
+    }
 });
 
 test('a 5xx is not retried and is not cached', async () => {

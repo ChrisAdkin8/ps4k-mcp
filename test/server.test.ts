@@ -222,6 +222,25 @@ test('a 429 from upstream is honoured', async () => {
     await h.close();
 });
 
+test('a redirect from PerfectScale is reported as one, sends the operator to the base URL, and names neither a retry nor its target', async () => {
+    const REDIRECTED = (status: number) =>
+        `PerfectScale answered with a redirect (HTTP ${status}), and this server does not follow redirects. The operator must check PERFECTSCALE_BASE_URL. Retrying will not help.`;
+    const location = 'https://elsewhere.test/collect';
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.failNext('POST /auth/public_auth', { status: 307, body: null, headers: { location } });
+    const atAuth = await h.call('ps_list_clusters');
+    assert.deepEqual([atAuth.isError, atAuth.text], [true, REDIRECTED(307)]);
+
+    h.fake.failNext('GET /clusters', { status: 302, body: null, headers: { location } });
+    const atData = await h.call('ps_list_clusters');
+    assert.deepEqual([atData.isError, atData.text], [true, REDIRECTED(302)]);
+    assert.equal(h.logLines.join('').includes('elsewhere.test'), false, 'no log line carries the redirect target');
+
+    assert.equal((await h.call('ps_list_clusters')).isError, false, 'a redirect is not cached');
+    await h.close();
+});
+
 test('a response whose body fails after the headers is a retryable failure, not a crash, and is not cached', async () => {
     const h = await connect();
     h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 3, cost: 1, waste: 2 } } });
