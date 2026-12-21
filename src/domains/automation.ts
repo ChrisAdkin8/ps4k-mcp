@@ -8,7 +8,7 @@ import { compact, type JsonObject } from '../json.js';
 import { measurement, paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, rows, type Tool } from '../tooling/tool.js';
 import { scopeClusters, unresolvedClusters } from './clusters.js';
-import { clustersArg, indicatorSchema } from './shared.js';
+import { clustersArg, indicatorSchema, workloadLabel } from './shared.js';
 
 const numbers = z.record(z.string(), measurement).catch({});
 
@@ -51,7 +51,7 @@ function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
         at: entry.started_at,
         cluster: entry.cluster_name || entry.cluster_uid,
         namespace: entry.namespace,
-        workload: entry.workload_type ? `${entry.workload_type}/${entry.workload_name}` : entry.workload_name,
+        workload: workloadLabel(entry.workload_type, entry.workload_name),
         container: entry.container.name,
         executed: entry.executed,
         state: entry.state,

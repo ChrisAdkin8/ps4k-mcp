@@ -9,7 +9,7 @@ import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, jsonDocument, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
 import { type ScopedCluster, scopeClusters, unresolvedClusters } from './clusters.js';
-import { clustersArg, order, type Order } from './shared.js';
+import { clustersArg, order, type Order, workloadLabel } from './shared.js';
 
 /**
  * Filter fields as the model names them. The argument schema and the `field` enum of
@@ -205,7 +205,7 @@ function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
         indicator: alert.indicator,
         cluster_uid: alert.cluster_uid,
         namespace: alert.namespace,
-        workload: alert.workload_type ? `${alert.workload_type}/${alert.workload_name}` : alert.workload_name,
+        workload: workloadLabel(alert.workload_type, alert.workload_name),
         container: alert.container_id,
         budget: { name, level, threshold, current_value },
         acknowledged_by: alert.acknowledge?.user_name,

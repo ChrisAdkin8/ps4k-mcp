@@ -10,7 +10,7 @@ import { compact, type JsonObject } from '../json.js';
 import { bodyOf, CAMEL_QUERY, jsonDocument, money, paged, pageOf, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { resolveCluster } from './clusters.js';
-import { clusterArg, order, type Order } from './shared.js';
+import { clusterArg, order, type Order, workloadLabel } from './shared.js';
 
 const REASONS = [
     'opt_out_annotation',
@@ -145,7 +145,7 @@ function podRow(row: z.output<typeof podRowSchema>): JsonObject {
         id: row.id,
         name: row.name,
         namespace: row.namespace,
-        workload: row.workload.name ? `${row.workload.type}/${row.workload.name}` : row.workload.type,
+        workload: workloadLabel(row.workload.type, row.workload.name),
         node_group: row.spec?.nodeGroup,
         reasons: row.reasons.map((reason) => reason.reasonCode ?? reason.reason),
         blocked_cost_hourly: row.blockedCostHourly,

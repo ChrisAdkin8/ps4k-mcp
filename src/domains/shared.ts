@@ -1,7 +1,7 @@
 /**
  * Rules that more than one domain uses: how a cluster, a sort order and a period are asked for,
- * and how an indicator is read from the wire. Resolving a cluster reference needs the cluster
- * list, so that lives in clusters.ts.
+ * how an indicator is read from the wire, and how a workload is named to the model. Resolving a
+ * cluster reference needs the cluster list, so that lives in clusters.ts.
  */
 import * as z from 'zod/v4';
 
@@ -65,3 +65,8 @@ export function indicatorSchema(prefer: 'severityLevel' | 'severity') {
 }
 
 export type Indicator = z.output<ReturnType<typeof indicatorSchema>>;
+
+/** `Deployment/api`, or whichever of the two parts PerfectScale sent. */
+export function workloadLabel(type: string | null | undefined, name: string | null | undefined): string {
+    return [type, name].filter(Boolean).join('/');
+}
