@@ -1,7 +1,7 @@
 /**
  * The PerfectScale client. The deep module of this server.
  *
- * Public surface: `read`, `readPage`, `write`, `budget`.
+ * Public surface: `read`, `readPage`, `write`, `forCall`, `budget`.
  * Hidden behind it: the access-token lifecycle, the 10 requests per minute budget, the response
  * cache and in-flight de-duplication, URL and body construction for three paging dialects,
  * timeouts, the three error-body dialects, and registering every token with the redactor.
@@ -31,7 +31,7 @@ import {
     type UpstreamResponse,
     WireMismatch,
 } from './endpoint.js';
-import { admit, type Budget, type BudgetView, initialBudget, observe, parseRateHeaders, viewBudget } from './rate.js';
+import { admit, type Budget, type BudgetView, initialBudget, observe, parseRateHeaders, type RateHeaders, viewBudget } from './rate.js';
 
 /** Time is injected so tests run the rate window, token expiry and cache expiry without waiting. */
 export interface Clock {
@@ -105,12 +105,7 @@ interface CacheEntry {
     readonly expiresAtMs: number;
 }
 
-/** One answered request: its status, its parsed body, and what a 429 said about waiting. */
-interface Exchanged {
-    readonly status: number;
-    readonly body: unknown;
-    readonly retryAfterMs: number | null;
-}
+const NO_RATE_HEADERS: RateHeaders = { limit: null, remaining: null, resetAtMs: null, retryAfterMs: null };
 
 type TokenState =
     | { readonly kind: 'none' }
@@ -145,17 +140,49 @@ export class PerfectScale implements PsWriter {
     }
 
     read<E extends AnyReadEndpoint>(endpoint: E, input: InputOf<E>): Promise<Fetched<OutputOf<E>>> {
-        return this.#cached(endpoint, input as Input) as Promise<Fetched<OutputOf<E>>>;
+        return this.forCall().read(endpoint, input);
     }
 
-    async readPage<E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest): Promise<Fetched<PageOf<E>>> {
+    readPage<E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest): Promise<Fetched<PageOf<E>>> {
+        return this.forCall().readPage(endpoint, input, page);
+    }
+
+    write<E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>): Promise<OutputOf<E>> {
+        return this.forCall().write(endpoint, input);
+    }
+
+    /**
+     * The client as one tool call uses it. Every wait of that call, for the rate window or after
+     * a 429, has to end within `maxWaitMs` of now. The call therefore waits at most that long in
+     * total, however many requests it makes.
+     */
+    forCall(): PsWriter {
+        const waitUntilMs = this.#deps.clock.now() + this.#deps.policy.maxWaitMs;
+        return {
+            read: <E extends AnyReadEndpoint>(endpoint: E, input: InputOf<E>) =>
+                this.#cached(endpoint, input as Input, waitUntilMs) as Promise<Fetched<OutputOf<E>>>,
+            readPage: <E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest) =>
+                this.#readPage(endpoint, input, page, waitUntilMs),
+            write: async <E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>) => {
+                const response = await this.#send(this.#outbound(endpoint, input as Input), waitUntilMs);
+                return this.#parse(endpoint, response) as OutputOf<E>;
+            },
+        };
+    }
+
+    /** Snapshot for `meta.api_budget`. */
+    budget(): BudgetView {
+        return viewBudget(this.#budget, this.#deps.clock.now());
+    }
+
+    async #readPage<E extends AnyPagedEndpoint>(endpoint: E, input: InputOf<E>, page: PageRequest, waitUntilMs: number): Promise<Fetched<PageOf<E>>> {
         const { paging } = endpoint;
         const size = Math.min(page.limit, endpoint.maxPageSize);
         const placed = { [paging.size]: size, [paging.token]: page.at.token ?? undefined };
         const base = input as Input;
         const withPaging: Input =
             paging.carrier === 'query' ? { ...base, query: { ...base.query, ...placed } } : { ...base, body: { ...base.body, ...placed } };
-        const fetched = (await this.#cached(endpoint, withPaging)) as Fetched<UpstreamPage<ItemOf<E>, ExtraOf<E>>>;
+        const fetched = (await this.#cached(endpoint, withPaging, waitUntilMs)) as Fetched<UpstreamPage<ItemOf<E>, ExtraOf<E>>>;
         const upstream = fetched.value;
         const value: PageOf<E> = {
             items: upstream.items.slice(page.at.offset),
@@ -167,17 +194,7 @@ export class PerfectScale implements PsWriter {
         return { value, fetchedAtMs: fetched.fetchedAtMs };
     }
 
-    async write<E extends AnyWriteEndpoint>(endpoint: E, input: InputOf<E>): Promise<OutputOf<E>> {
-        const response = await this.#send(this.#outbound(endpoint, input as Input));
-        return this.#parse(endpoint, response) as OutputOf<E>;
-    }
-
-    /** Snapshot for `meta.api_budget`. */
-    budget(): BudgetView {
-        return viewBudget(this.#budget, this.#deps.clock.now());
-    }
-
-    #cached(endpoint: AnyReadEndpoint | AnyPagedEndpoint, input: Input): Promise<Fetched<unknown>> {
+    #cached(endpoint: AnyReadEndpoint | AnyPagedEndpoint, input: Input, waitUntilMs: number): Promise<Fetched<unknown>> {
         const outbound = this.#outbound(endpoint, input);
         const key = `${outbound.method} ${outbound.url.href}#${outbound.body ?? ''}`;
         const now = this.#deps.clock.now();
@@ -189,7 +206,7 @@ export class PerfectScale implements PsWriter {
         }
 
         // Stored before it settles, so identical concurrent calls share one request.
-        const promise = this.#send(outbound).then((response) => {
+        const promise = this.#send(outbound, waitUntilMs).then((response) => {
             if (response.status !== 200 && this.#cache.get(key)?.promise === promise) this.#cache.delete(key);
             return { value: this.#parse(endpoint, response), fetchedAtMs: this.#deps.clock.now() };
         });
@@ -221,38 +238,47 @@ export class PerfectScale implements PsWriter {
         return { operation: operationOf(endpoint), method: endpoint.method, url, body, effect: endpoint.effect };
     }
 
-    /** The only place a data request leaves the process. */
-    async #send(outbound: Outbound): Promise<UpstreamResponse> {
+    /** The only place a data request leaves the process. Waits of the call end by `waitUntilMs`. */
+    async #send(outbound: Outbound, waitUntilMs: number): Promise<UpstreamResponse> {
         let refreshed = false;
-        let waitedOn429 = false;
+        let retriedAfter429 = false;
         for (;;) {
-            const token = await this.#currentToken();
-            const response = await this.#exchange(outbound, { authorization: `Bearer ${token.reveal()}` });
-            if (response.status >= 200 && response.status < 300) return { status: response.status, body: response.body };
+            const token = await this.#currentToken(waitUntilMs);
+            const response = await this.#exchange(outbound, { authorization: `Bearer ${token.reveal()}` }, waitUntilMs);
+            if (response.status >= 200 && response.status < 300) return response;
             if (response.status === 401 && !refreshed) {
                 refreshed = true;
                 if (this.#token.kind === 'ready' && this.#token.token === token) this.#token = { kind: 'none' };
                 continue;
             }
-            if (response.status === 429 && !waitedOn429 && response.retryAfterMs !== null && response.retryAfterMs <= this.#deps.policy.maxWaitMs) {
-                waitedOn429 = true;
+            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(waitUntilMs)) {
+                retriedAfter429 = true;
                 continue;
             }
-            const retryAfterSeconds = response.retryAfterMs === null ? null : Math.ceil(response.retryAfterMs / 1000);
+            const retryAfterSeconds = response.status === 429 ? this.budget().resets_in_s : null;
             fail(failureFromUpstream({ effect: outbound.effect, status: response.status, body: response.body, retryAfterSeconds }));
         }
+    }
+
+    /** After a 429 closed the budget: whether it admits a request again before `waitUntilMs`. */
+    #reopensBy(waitUntilMs: number): boolean {
+        const now = this.#deps.clock.now();
+        return admit(this.#budget, now, Math.max(0, waitUntilMs - now)).kind !== 'reject';
     }
 
     /**
      * Admit one request against the budget, then send it.
      * Admission is decided and reserved synchronously, so concurrent calls cannot both take the last slot.
      */
-    async #exchange(outbound: Outbound, headers: Readonly<Record<string, string>>): Promise<Exchanged> {
-        const { clock, policy, log } = this.#deps;
+    async #exchange(outbound: Outbound, headers: Readonly<Record<string, string>>, waitUntilMs: number): Promise<UpstreamResponse> {
+        const { clock, log } = this.#deps;
+        let window: number;
         for (;;) {
-            const admission = admit(this.#budget, clock.now(), policy.maxWaitMs);
+            const now = clock.now();
+            const admission = admit(this.#budget, now, Math.max(0, waitUntilMs - now));
             if (admission.kind === 'send') {
                 this.#budget = admission.budget;
+                window = admission.budget.window;
                 break;
             }
             if (admission.kind === 'reject') fail({ kind: 'rate_limited', retryInSeconds: admission.retryInSeconds });
@@ -260,15 +286,15 @@ export class PerfectScale implements PsWriter {
             await clock.sleep(admission.ms);
         }
         try {
-            return await this.#transmit(outbound, headers);
+            return await this.#transmit(outbound, headers, window);
         } finally {
             // A write that left the process may have taken effect even when its answer is an error or never arrives.
             if (outbound.effect === 'write') this.#cache.clear();
         }
     }
 
-    /** Put one admitted request on the wire, fold its rate headers into the budget, and read its body. */
-    async #transmit(outbound: Outbound, headers: Readonly<Record<string, string>>): Promise<Exchanged> {
+    /** Put one admitted request on the wire, fold its end into the budget, and read its body. `window` is the budget window that admitted it. */
+    async #transmit(outbound: Outbound, headers: Readonly<Record<string, string>>, window: number): Promise<UpstreamResponse> {
         const { clock, policy, log } = this.#deps;
         const started = clock.now();
         let response: Response;
@@ -280,12 +306,13 @@ export class PerfectScale implements PsWriter {
                 signal: AbortSignal.timeout(policy.requestTimeoutMs),
             });
         } catch (error) {
+            this.#budget = observe(this.#budget, { window, limited: false, headers: NO_RATE_HEADERS }, clock.now());
             log('warn', 'upstream_unreachable', { operation: outbound.operation, error: error instanceof Error ? error.name : 'unknown' });
             return fail({ kind: 'unavailable', status: null, retryable: true });
         }
         const now = clock.now();
         const rate = parseRateHeaders((name) => response.headers.get(name), now);
-        this.#budget = observe(this.#budget, rate, now);
+        this.#budget = observe(this.#budget, { window, limited: response.status === 429, headers: rate }, now);
         let body: unknown;
         try {
             body = await readBody(response);
@@ -303,15 +330,15 @@ export class PerfectScale implements PsWriter {
             ms: now - started,
             remaining: this.#budget.remaining,
         });
-        return { status: response.status, body, retryAfterMs: rate.retryAfterMs };
+        return { status: response.status, body };
     }
 
-    /** Single flight: a burst of tool calls costs one auth request. */
-    #currentToken(): Promise<Secret> {
+    /** Single flight: a burst of tool calls costs one auth request. The call that starts it lends it `waitUntilMs`. */
+    #currentToken(waitUntilMs: number): Promise<Secret> {
         const state = this.#token;
         if (state.kind === 'ready' && this.#deps.clock.now() < state.expiresAtMs - TOKEN_MARGIN_MS) return Promise.resolve(state.token);
         if (state.kind === 'pending') return state.promise;
-        const promise = this.#authenticate().then(
+        const promise = this.#authenticate(waitUntilMs).then(
             (issued) => {
                 this.#token = { kind: 'ready', ...issued };
                 return issued.token;
@@ -325,7 +352,7 @@ export class PerfectScale implements PsWriter {
         return promise;
     }
 
-    async #authenticate(): Promise<{ token: Secret; expiresAtMs: number }> {
+    async #authenticate(waitUntilMs: number): Promise<{ token: Secret; expiresAtMs: number }> {
         const { upstream } = this.#deps;
         const outbound: Outbound = {
             operation: AUTH_OPERATION,
@@ -334,9 +361,9 @@ export class PerfectScale implements PsWriter {
             body: JSON.stringify({ client_id: upstream.clientId, client_secret: upstream.clientSecret.reveal() }),
             effect: 'read',
         };
-        let waitedOn429 = false;
+        let retriedAfter429 = false;
         for (;;) {
-            const response = await this.#exchange(outbound, {});
+            const response = await this.#exchange(outbound, {}, waitUntilMs);
             if (response.status === 200) {
                 let parsed: z.output<typeof tokenSchema>;
                 try {
@@ -352,11 +379,11 @@ export class PerfectScale implements PsWriter {
             // The body of a refused auth call is discarded unread: it may echo what was sent.
             if (response.status === 400 || response.status === 401) fail({ kind: 'credentials_rejected' });
             if (response.status === 403) fail({ kind: 'forbidden', effect: 'read' });
-            if (response.status === 429 && !waitedOn429 && response.retryAfterMs !== null && response.retryAfterMs <= this.#deps.policy.maxWaitMs) {
-                waitedOn429 = true;
+            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(waitUntilMs)) {
+                retriedAfter429 = true;
                 continue;
             }
-            if (response.status === 429) fail({ kind: 'rate_limited', retryInSeconds: Math.ceil((response.retryAfterMs ?? 60_000) / 1000) });
+            if (response.status === 429) fail({ kind: 'rate_limited', retryInSeconds: this.budget().resets_in_s });
             fail({ kind: 'unavailable', status: response.status, retryable: response.status >= 500 });
         }
     }

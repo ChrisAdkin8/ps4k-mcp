@@ -7,37 +7,56 @@
  * what makes concurrent tool calls safe without a lock.
  */
 
+/**
+ * The gateway owns the count. This is the client's estimate of it, and it errs on the low side.
+ *
+ * Windows. A window lasts until `resetAtMs`. Without word from the gateway it is 60 s from its
+ * first request. The gateway's windows are not aligned with that, so a reset the gateway names
+ * replaces the local one. `window` counts the windows this budget has been through, and every
+ * request carries the number it was sent in. An answer speaks for that window only. Once the
+ * budget has moved on, the count in a late answer describes a window that is over and is ignored.
+ *
+ * Requests in flight. A request is in flight from its admission until its answer, or its failure,
+ * is observed. The gateway may not have counted it yet when it wrote the answer that arrives
+ * first. `remaining` therefore always has the requests in flight subtracted: admission subtracts
+ * one, and a count taken from the gateway subtracts all of them.
+ *
+ * A 429 closes the budget until the time the gateway names, or for 60 s when it names none.
+ */
 export interface Budget {
     readonly limit: number;
-    /** Requests this process may still send before `resetAtMs`, with in-flight requests already subtracted. */
+    /** Requests this process may still send before `resetAtMs`. */
     readonly remaining: number;
     readonly resetAtMs: number;
+    readonly window: number;
+    readonly inFlight: number;
 }
 
 export const WINDOW_MS = 60_000;
 export const DEFAULT_LIMIT = 10;
 
 export function initialBudget(nowMs: number): Budget {
-    return { limit: DEFAULT_LIMIT, remaining: DEFAULT_LIMIT, resetAtMs: nowMs + WINDOW_MS };
+    return { limit: DEFAULT_LIMIT, remaining: DEFAULT_LIMIT, resetAtMs: nowMs + WINDOW_MS, window: 0, inFlight: 0 };
 }
 
 export type Admission =
-    /** Send now. `budget` already has the request subtracted. */
+    /** Send now. `budget` already has the request subtracted, and `budget.window` is the window to report its answer with. */
     | { readonly kind: 'send'; readonly budget: Budget }
     /** Sleep `ms`, then ask again. */
     | { readonly kind: 'wait'; readonly ms: number }
-    /** The window is further away than the caller is willing to wait. */
+    /** The window is further away than the caller may still wait. */
     | { readonly kind: 'reject'; readonly retryInSeconds: number };
 
 /** Guards against clock skew with the gateway. */
 const SKEW_MS = 250;
 
 /**
- * Decide whether one request may go out now.
+ * Decide whether one request may go out now. `maxWaitMs` is what the caller may still wait.
  */
 export function admit(budget: Budget, nowMs: number, maxWaitMs: number): Admission {
-    const current = nowMs >= budget.resetAtMs ? { limit: budget.limit, remaining: budget.limit, resetAtMs: nowMs + WINDOW_MS } : budget;
-    if (current.remaining > 0) return { kind: 'send', budget: { ...current, remaining: current.remaining - 1 } };
+    const current =
+        nowMs >= budget.resetAtMs ? { ...budget, remaining: budget.limit, resetAtMs: nowMs + WINDOW_MS, window: budget.window + 1 } : budget;
+    if (current.remaining > 0) return { kind: 'send', budget: { ...current, remaining: current.remaining - 1, inFlight: current.inFlight + 1 } };
     const wait = current.resetAtMs - nowMs + SKEW_MS;
     return wait <= maxWaitMs ? { kind: 'wait', ms: wait } : { kind: 'reject', retryInSeconds: Math.ceil(wait / 1000) };
 }
@@ -47,7 +66,7 @@ export interface RateHeaders {
     readonly limit: number | null;
     readonly remaining: number | null;
     readonly resetAtMs: number | null;
-    /** Present on 429. */
+    /** Honoured on a 429 only. */
     readonly retryAfterMs: number | null;
 }
 
@@ -87,19 +106,35 @@ export function parseRateHeaders(get: (name: string) => string | null, nowMs: nu
     return { limit, remaining, resetAtMs, retryAfterMs };
 }
 
+/** How one admitted request ended. */
+export interface Arrival {
+    /** `window` of the budget that admitted the request. */
+    readonly window: number;
+    /** The answer was a 429. */
+    readonly limited: boolean;
+    /** All `null` when the request failed without an answer. */
+    readonly headers: RateHeaders;
+}
+
 /**
- * Fold a response's headers into the budget. The gateway is the authority, and other clients
- * of the same token spend the same budget, so its numbers can be lower than the local count.
+ * Fold the end of one admitted request into the budget. The gateway is the authority, and other
+ * clients of the same token spend the same budget, so its numbers can be lower than the local count.
  */
-export function observe(budget: Budget, headers: RateHeaders, nowMs: number): Budget {
-    const limit = headers.limit ?? budget.limit;
-    if (headers.retryAfterMs !== null) return { limit, remaining: 0, resetAtMs: nowMs + headers.retryAfterMs };
-    if (headers.remaining === null) return { ...budget, limit };
-    if (headers.resetAtMs !== null && headers.resetAtMs > budget.resetAtMs + 1000) {
-        return { limit, remaining: headers.remaining, resetAtMs: headers.resetAtMs };
+export function observe(budget: Budget, arrival: Arrival, nowMs: number): Budget {
+    const { headers } = arrival;
+    const settled = { ...budget, limit: headers.limit ?? budget.limit, inFlight: Math.max(0, budget.inFlight - 1) };
+    if (arrival.limited) {
+        const namedReset = headers.resetAtMs !== null && headers.resetAtMs > nowMs ? headers.resetAtMs : nowMs + WINDOW_MS;
+        const reopensAtMs = headers.retryAfterMs === null ? namedReset : nowMs + headers.retryAfterMs;
+        return { ...settled, remaining: 0, resetAtMs: reopensAtMs, window: budget.window + 1 };
     }
-    // A response sent before a later local reservation reports a higher number, so the lower count wins.
-    return { limit, remaining: Math.min(budget.remaining, headers.remaining), resetAtMs: headers.resetAtMs ?? budget.resetAtMs };
+    if (arrival.window !== budget.window || headers.remaining === null) return settled;
+    const available = Math.max(0, headers.remaining - settled.inFlight);
+    if (headers.resetAtMs !== null && headers.resetAtMs > budget.resetAtMs + 1000) {
+        return { ...settled, remaining: available, resetAtMs: headers.resetAtMs, window: budget.window + 1 };
+    }
+    // An answer written before a later local reservation reports a higher number, so the lower count wins.
+    return { ...settled, remaining: Math.min(budget.remaining, available), resetAtMs: headers.resetAtMs ?? budget.resetAtMs };
 }
 
 /** What every tool result reports under `meta.api_budget`. */

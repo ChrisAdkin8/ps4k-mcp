@@ -96,7 +96,7 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 | `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. |
 | `PS4K_MCP_ALLOW_DELETE` | both | `false` | `true` registers `ps_delete_cluster`. The token then needs a role above Read Only. |
 | `PS4K_MCP_CACHE_TTL_SECONDS` | both | `300` | How long a fetched result is reused. |
-| `PS4K_MCP_MAX_WAIT_SECONDS` | both | `30` | Longest one tool call waits for the rate-limit window. Past it the call fails with the reset time. |
+| `PS4K_MCP_MAX_WAIT_SECONDS` | both | `30` | Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time. |
 | `PS4K_MCP_MAX_RESULT_CHARS` | both | `24000` | Size budget of one tool result. |
 | `PS4K_MCP_HTTP_HOST` | http | `127.0.0.1` | Bind address in `http` mode. |
 | `PS4K_MCP_HTTP_PORT` | http | `3000` | Port in `http` mode. |
@@ -138,7 +138,7 @@ Three conventions hold for every tool:
 
 ### Rate limit and cache
 
-PerfectScale allows 10 requests per minute for the whole token. The server caches every response for `PS4K_MCP_CACHE_TTL_SECONDS`, and identical calls made at the same time share one request. Listing, summarizing and opening workloads of one cluster costs one workloads request. When the budget is spent, a call waits for the next window if it opens within `PS4K_MCP_MAX_WAIT_SECONDS`. Otherwise the call fails at once, sends nothing, and says how many seconds to wait.
+PerfectScale allows 10 requests per minute for the whole token. The server caches every response for `PS4K_MCP_CACHE_TTL_SECONDS`, and identical calls made at the same time share one request. Listing, summarizing and opening workloads of one cluster costs one workloads request. When the budget is spent, a call waits for the next window if it opens within `PS4K_MCP_MAX_WAIT_SECONDS`. Otherwise the call fails at once, sends nothing, and says how many seconds to wait. One tool call waits at most that long in total, however many requests it makes. After PerfectScale answers `429`, the server sends nothing until the time that answer names, or for 60 seconds when it names none.
 
 ### Deleting a cluster
 

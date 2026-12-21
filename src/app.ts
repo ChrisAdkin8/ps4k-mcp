@@ -90,7 +90,8 @@ interface CallEnv {
  * Run one tool call. It never throws. Every outcome is a `CallToolResult`.
  */
 async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env: CallEnv): Promise<CallToolResult> {
-    const { ps, config, deps } = env;
+    const { config, deps } = env;
+    const ps = env.ps.forCall();
     const now = (): number => deps.clock.now();
     const started = now();
     const print = fingerprint(tool.name, args);
@@ -106,7 +107,7 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
             ms: now() - started,
             ...(output.kind === 'list' ? { rows: output.rows.length } : {}),
         });
-        return renderOutput(output, { maxChars: config.policy.maxResultChars, budget: ps.budget(), print, scrub: deps.redactor.scrub });
+        return renderOutput(output, { maxChars: config.policy.maxResultChars, budget: env.ps.budget(), print, scrub: deps.redactor.scrub });
     } catch (error) {
         if (error instanceof ToolError) {
             deps.log('info', 'tool_call', { tool: tool.name, outcome: error.failure.kind, ms: now() - started });

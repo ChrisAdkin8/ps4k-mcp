@@ -62,7 +62,7 @@ export const ENV = {
     PS4K_MCP_MAX_WAIT_SECONDS: {
         modes: ['stdio', 'http'],
         default: '30',
-        doc: 'Longest one tool call waits for the rate-limit window. Past it the call fails with the reset time.',
+        doc: 'Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time.',
     },
     PS4K_MCP_MAX_RESULT_CHARS: { modes: ['stdio', 'http'], default: '24000', doc: 'Size budget of one tool result.' },
     PS4K_MCP_HTTP_HOST: { modes: ['http'], default: '127.0.0.1', doc: 'Bind address in `http` mode.' },
@@ -89,7 +89,7 @@ export interface Upstream {
 
 export interface Policy {
     readonly cacheTtlMs: number;
-    /** Longest a call sleeps for rate budget before failing fast. */
+    /** Longest one tool call sleeps for rate budget in total before failing fast. */
     readonly maxWaitMs: number;
     readonly maxResultChars: number;
     /** Fixed, not configurable: 60 s per upstream request, 32 cached responses. */
