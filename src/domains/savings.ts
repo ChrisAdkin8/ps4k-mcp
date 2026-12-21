@@ -191,6 +191,48 @@ const SORT_FIELD = {
 
 const SORTS = ['realized_savings', 'realized_savings_pct', 'total_cost', 'cpu_core_hours_saved', 'memory_gb_hours_saved', 'name'] as const;
 
+/**
+ * What each breakdown level does with the arguments that depend on the level. A level needs some
+ * and takes others as optional filters. Any other has no effect there and is refused, because a
+ * silently ignored `cluster` or `namespace` returns unfiltered rows as if they were the answer.
+ * `only` works at every level and is not listed.
+ */
+const LEVELS = {
+    cluster: { needs: [], takes: ['pricing_source'] },
+    namespace: { needs: ['cluster'], takes: [] },
+    workload: { needs: ['cluster', 'namespace'], takes: ['workload_type'] },
+} as const;
+
+type Level = keyof typeof LEVELS;
+const LEVEL_ARGS = ['cluster', 'namespace', 'pricing_source', 'workload_type'] as const;
+type LevelArg = (typeof LEVEL_ARGS)[number];
+type Needed<L extends Level> = { readonly [Name in (typeof LEVELS)[L]['needs'][number]]: string };
+
+function uses(level: Level, name: LevelArg): boolean {
+    const { needs, takes }: { readonly needs: readonly LevelArg[]; readonly takes: readonly LevelArg[] } = LEVELS[level];
+    return needs.includes(name) || takes.includes(name);
+}
+
+/** `namespace or workload` for `cluster`. */
+function levelsUsing(name: LevelArg): string {
+    return (Object.keys(LEVELS) as Level[]).filter((level) => uses(level, name)).join(' or ');
+}
+
+/**
+ * The arguments `level` needs, as the table says. Fails with kind `usage` when one is missing,
+ * or when an argument is given that has no effect at this level. Pure.
+ */
+export function levelArgs<L extends Level>(level: L, args: { readonly [Name in LevelArg]?: unknown }): Needed<L> {
+    const needs: readonly LevelArg[] = LEVELS[level].needs;
+    if (needs.some((name) => args[name] === undefined)) fail({ kind: 'usage', message: `group_by ${level} needs ${needs.join(' and ')}.` });
+    for (const name of LEVEL_ARGS) {
+        if (args[name] === undefined || uses(level, name)) continue;
+        const own = name === level ? ` To keep certain ${name}s, list them in only.` : '';
+        fail({ kind: 'usage', message: `${name} applies only with group_by ${levelsUsing(name)}. Drop it, or change group_by.${own}` });
+    }
+    return Object.fromEntries(needs.map((name) => [name, args[name]])) as Needed<L>;
+}
+
 const summary = readTool({
     name: 'ps_realized_savings_summary',
     title: 'Realized savings summary',
@@ -251,9 +293,14 @@ const breakdown = listTool({
         'Realized savings per cluster, per namespace of a cluster, or per workload of a namespace, sorted. Use it to find where automation saved the most.',
     filters: z.object({
         ...rangeArgs,
-        group_by: z.enum(['cluster', 'namespace', 'workload']).describe('namespace needs cluster. workload needs cluster and namespace.'),
-        cluster: z.string().optional().describe('Cluster name or UID.'),
-        namespace: z.string().optional(),
+        group_by: z.enum(['cluster', 'namespace', 'workload']).describe(
+            (Object.keys(LEVELS) as Level[])
+                .filter((level) => LEVELS[level].needs.length > 0)
+                .map((level) => `${level} needs ${LEVELS[level].needs.join(' and ')}.`)
+                .join(' '),
+        ),
+        cluster: z.string().optional().describe(`Cluster name or UID. Only with group_by ${levelsUsing('cluster')}.`),
+        namespace: z.string().optional().describe(`Only with group_by ${levelsUsing('namespace')}.`),
         only: z
             .array(z.string())
             .optional()
@@ -261,28 +308,24 @@ const breakdown = listTool({
         pricing_source: z
             .array(z.enum(['doit', 'cloud_provider', 'shelf', 'custom', 'unknown']))
             .optional()
-            .describe('Only with group_by cluster.'),
+            .describe(`Only with group_by ${levelsUsing('pricing_source')}.`),
         workload_type: z
             .array(z.enum(['deployment', 'stateful_set', 'daemon_set', 'cron_job', 'job', 'rollout', 'scaled_job', 'unknown']))
             .optional()
-            .describe('Only with group_by workload.'),
+            .describe(`Only with group_by ${levelsUsing('workload_type')}.`),
         sort_by: z.enum(SORTS).default('realized_savings'),
         order: z.enum(['asc', 'desc']).default('desc'),
     }),
     limit: { default: 25, max: 200 },
     async run(args, page, { ps, now }) {
         const range = resolveRange(args, now());
-        const misplaced = (name: string, level: string): never =>
-            fail({ kind: 'usage', message: `${name} applies only with group_by ${level}. Drop it, or change group_by.` });
-        if (args.pricing_source !== undefined && args.group_by !== 'cluster') misplaced('pricing_source', 'cluster');
-        if (args.workload_type !== undefined && args.group_by !== 'workload') misplaced('workload_type', 'workload');
         const sortOrder = args.order;
         const metric = args.sort_by === 'name' ? null : SORT_FIELD[args.sort_by];
         const head = { group_by: args.group_by, range: rangeHead(range), sort: `${args.sort_by} ${args.order}` };
 
         switch (args.group_by) {
             case 'cluster': {
-                if (args.namespace !== undefined) misplaced('namespace', 'namespace or workload');
+                levelArgs('cluster', args);
                 const only = args.only === undefined ? undefined : await scopeClusters(ps, args.only);
                 const filter =
                     only === undefined && args.pricing_source === undefined
@@ -292,8 +335,8 @@ const breakdown = listTool({
                 return rows({ head: { ...head, ...unresolvedClusters(only ?? []) }, key: 'rows', fetched, row: savingsRow });
             }
             case 'namespace': {
-                if (args.cluster === undefined) return fail({ kind: 'usage', message: 'group_by namespace needs cluster.' });
-                const cluster = await scopeCluster(ps, args.cluster);
+                const needed = levelArgs('namespace', args);
+                const cluster = await scopeCluster(ps, needed.cluster);
                 const filter = args.only === undefined ? undefined : { namespace: args.only };
                 const fetched = await ps.readPage(
                     endpoints.namespacesTable,
@@ -303,17 +346,15 @@ const breakdown = listTool({
                 return rows({ head: { ...head, cluster, ...unresolvedClusters([cluster]) }, key: 'rows', fetched, row: savingsRow });
             }
             case 'workload': {
-                if (args.cluster === undefined || args.namespace === undefined) {
-                    return fail({ kind: 'usage', message: 'group_by workload needs cluster and namespace.' });
-                }
-                const cluster = await scopeCluster(ps, args.cluster);
+                const needed = levelArgs('workload', args);
+                const cluster = await scopeCluster(ps, needed.cluster);
                 const filter = args.only === undefined && args.workload_type === undefined ? undefined : { name: args.only, type: args.workload_type };
                 const fetched = await ps.readPage(
                     endpoints.workloadsTable,
-                    { body: { ...range, clusterUid: cluster.uid, namespace: args.namespace, sortBy: metric ?? 'name', sortOrder, filter } },
+                    { body: { ...range, clusterUid: cluster.uid, namespace: needed.namespace, sortBy: metric ?? 'name', sortOrder, filter } },
                     page,
                 );
-                return rows({ head: { ...head, cluster, ...unresolvedClusters([cluster]), namespace: args.namespace }, key: 'rows', fetched, row: savingsRow });
+                return rows({ head: { ...head, cluster, ...unresolvedClusters([cluster]), namespace: needed.namespace }, key: 'rows', fetched, row: savingsRow });
             }
         }
     },
