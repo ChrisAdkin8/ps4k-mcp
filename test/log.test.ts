@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { Secret } from '../src/config.js';
+import { createLogger, createRedactor, sdkLogger } from '../src/log.js';
+
+test('the redactor removes every known secret, including ones added later and JSON-escaped forms', () => {
+    const redactor = createRedactor([new Secret('client-"secret"')]);
+    redactor.add(new Secret('access-token-1'));
+    assert.equal(
+        redactor.scrub('a client-"secret"  b {"x":"client-\\"secret\\""} c access-token-1'),
+        'a [redacted]  b {"x":"[redacted]"} c [redacted]',
+    );
+});
+
+test('the logger writes one scrubbed JSON line per event', () => {
+    const lines: string[] = [];
+    const log = createLogger((line) => lines.push(line), createRedactor([new Secret('pw-9')]));
+    log('warn', 'upstream', { detail: 'echo pw-9', status: 400 });
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0]?.endsWith('\n'), true);
+    const parsed = JSON.parse(lines[0] ?? '') as Record<string, unknown>;
+    assert.equal(parsed.level, 'warn');
+    assert.equal(parsed.event, 'upstream');
+    assert.equal(parsed.detail, 'echo [redacted]');
+    assert.equal(parsed.status, 400);
+});
+
+test('SDK diagnostics go through the same sink', () => {
+    const lines: string[] = [];
+    const log = createLogger((line) => lines.push(line), createRedactor([new Secret('pw-9')]));
+    sdkLogger(log).warn?.('bad', new Error('pw-9 leaked'));
+    const parsed = JSON.parse(lines[0] ?? '') as Record<string, unknown>;
+    assert.equal(parsed.event, 'sdk');
+    assert.equal(parsed.message, 'bad Error: [redacted] leaked');
+});

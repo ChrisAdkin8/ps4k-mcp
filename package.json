@@ -1,0 +1,29 @@
+{
+  "name": "ps4k-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for the PerfectScale for Kubernetes public API",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "bin": { "ps4k-mcp": "dist/main.js" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && npm run build && node --import tsx --test \"test/**/*.test.ts\"",
+    "docs": "tsx scripts/readme-tables.ts --write",
+    "spec:refresh": "node scripts/spec-refresh.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^20.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.9.0"
+  }
+}
