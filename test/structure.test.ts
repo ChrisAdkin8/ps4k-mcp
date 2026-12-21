@@ -18,16 +18,35 @@ test('nothing in src/ writes to stdout, which is the protocol channel in stdio m
     assert.deepEqual(offenders, []);
 });
 
-test('every file in src/domains/ is registered in domains/index.ts', async () => {
+/**
+ * A file in src/domains/ is one of four kinds:
+ * - `index.ts` lists the domains.
+ * - `shared.ts` holds the rules that more than one domain uses.
+ * - `<domain>.<part>.ts` is a helper of `<domain>.ts`, which must exist.
+ * - Any other file is a domain, and `index.ts` registers its tools and endpoints.
+ * Only a domain exports `tools` or `endpoints`, so a tool cannot hide in a file that is not registered.
+ */
+test('every file in src/domains/ is the index, the shared rules, a registered domain, or a helper next to its domain', async () => {
     const { allEndpoints, allTools } = await import('../src/domains/index.js');
-    const files = readdirSync(join(SRC, 'domains')).filter((name) => name.endsWith('.ts') && name !== 'index.ts');
-    const unregistered: string[] = [];
+    const files = readdirSync(join(SRC, 'domains')).filter((name) => name.endsWith('.ts'));
+    const misplaced: string[] = [];
     for (const file of files) {
-        const domain = (await import(`../src/domains/${file.replace(/\.ts$/, '.js')}`)) as { tools: readonly unknown[]; endpoints: Record<string, unknown> };
-        const registered = domain.tools.every((tool) => allTools.includes(tool as never)) && Object.values(domain.endpoints).every((endpoint) => allEndpoints.includes(endpoint as never));
-        if (!registered) unregistered.push(file);
+        if (file === 'index.ts') continue;
+        const module = (await import(`../src/domains/${file.replace(/\.ts$/, '.js')}`)) as { tools?: readonly unknown[]; endpoints?: Record<string, unknown> };
+        const helperOf = /^([^.]+)\.[^.]+\.ts$/.exec(file)?.[1];
+        if (file === 'shared.ts' || helperOf !== undefined) {
+            const orphan = helperOf !== undefined && !files.includes(`${helperOf}.ts`);
+            if (orphan || module.tools !== undefined || module.endpoints !== undefined) misplaced.push(file);
+            continue;
+        }
+        const registered =
+            module.tools !== undefined &&
+            module.endpoints !== undefined &&
+            module.tools.every((tool) => allTools.includes(tool as never)) &&
+            Object.values(module.endpoints).every((endpoint) => allEndpoints.includes(endpoint as never));
+        if (!registered) misplaced.push(file);
     }
-    assert.deepEqual(unregistered, []);
+    assert.deepEqual(misplaced, []);
 });
 
 test('every operation in spec/operations.json is an endpoint, the auth call, or not exposed with a reason', async () => {

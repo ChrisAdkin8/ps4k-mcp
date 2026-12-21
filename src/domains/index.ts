@@ -3,7 +3,8 @@
  * (registration, the README table) reads `allTools`. Everything that
  * needs "all operations" (the coverage test) reads `allEndpoints` and `notExposed`.
  *
- * A test globs `src/domains/*.ts` and fails if a domain file is missing from `domains`.
+ * A test globs `src/domains/*.ts` and fails if a domain file is missing from `domains`. The test
+ * states which other files may sit next to the domains.
  */
 import type { Config } from '../config.js';
 import type { AnyEndpoint } from '../perfectscale/endpoint.js';
