@@ -348,6 +348,19 @@ test('a gateway with its own window and no rate headers refuses a burst across i
     assert.equal(fake.requests.length, 13, 'ten in the first client window, then two accepted and one refused by the gateway');
 });
 
+test('a gateway with its own window that reports only a count is never sent more than it allows, across either window boundary', async () => {
+    const { clock, fake, ps } = setup({ policy: { maxWaitMs: 60_000 }, gateway: { rateHeaders: 'count', windowAnchorMs: WALL_CLOCK_MINUTE } });
+    const distinct = (name: string) => outcomeOf(ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: name } }));
+    const outcomes: string[] = [];
+    for (let i = 0; i < 6; i++) outcomes.push(await distinct(`first-${i}`));
+    clock.advance(56_000);
+    for (let i = 0; i < 16; i++) outcomes.push(await distinct(`second-${i}`));
+    assert.deepEqual(outcomes, [...Array<string>(16).fill('ok'), ...Array<string>(6).fill('rate_limited')], 'the gateway refused nothing');
+    assert.deepEqual(clock.sleeps, [4_250], 'the client held back from 10:43:03 to the end of its own window at 10:43:07');
+    assert.equal(fake.requests.length, 17, 'seven in the gateway window to 10:43:00, then three in the client window and seven after it, ten in the gateway window to 10:44:00');
+    assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
+});
+
 test('a 5xx is not retried and is not cached', async () => {
     const { fake, ps } = setup();
     fake.failNext('GET /alerts/summary', { status: 503, body: { message: 'upstream unavailable' } });
