@@ -4,7 +4,7 @@
  */
 import * as z from 'zod/v4';
 
-import type { JsonObject } from '../json.js';
+import { compact, type JsonObject } from '../json.js';
 import { measurement, paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, rows, type Tool } from '../tooling/tool.js';
 import { scopeClusters, unresolvedClusters } from './clusters.js';
@@ -50,7 +50,7 @@ export function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
     const { cpu, memory } = entry.container;
     const change = (before: number | null | undefined, after: number | null | undefined): JsonObject | undefined =>
         before == null && after == null ? undefined : { before, after };
-    return {
+    return compact({
         at: entry.started_at,
         cluster: entry.cluster_name || entry.cluster_uid,
         namespace: entry.namespace,
@@ -63,7 +63,7 @@ export function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
         mem_request_mib: change(memory.memMiBRequest, memory.recommendMemMiBRequest),
         mem_limit_mib: change(memory.memMiBLimits, memory.recommendMemMiBLimits),
         addressed: entry.workload_indicators.map((indicator) => `${indicator.name}:${indicator.severity}`),
-    };
+    });
 }
 
 const listEvents = listTool({

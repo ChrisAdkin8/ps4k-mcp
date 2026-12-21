@@ -6,7 +6,7 @@
 import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
-import { type JsonObject, round } from '../json.js';
+import { compact, type JsonObject, round } from '../json.js';
 import { CAMEL_BODY, dataOf, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { scopeCluster, scopeClusters, unresolvedClusters } from './clusters.js';
@@ -152,7 +152,7 @@ export function resolveRange(args: { readonly start_date?: string | undefined; r
 export function savingsRow(row: SavingsRow): JsonObject {
     const hours = (value: SavingsRow['cpuCoreHoursSaved']): JsonObject | undefined =>
         value == null ? undefined : { saved: round(value.absolute), pct: value.pct };
-    return {
+    return compact({
         cluster_uid: row.clusterUid,
         name: row.name,
         namespace: row.namespace,
@@ -164,7 +164,7 @@ export function savingsRow(row: SavingsRow): JsonObject {
         realized_savings_pct: round(row.realizedSavingsPct),
         cpu_core_hours_saved: hours(row.cpuCoreHoursSaved),
         memory_gb_hours_saved: hours(row.memoryGbHoursSaved),
-    };
+    });
 }
 
 const rangeArgs = {

@@ -11,7 +11,7 @@
 import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
-import { type JsonObject, round } from '../json.js';
+import { compact, type JsonObject, round } from '../json.js';
 import { paginate } from '../paging.js';
 import type { Fetched, PsReader } from '../perfectscale/client.js';
 import { lenientArray, measurement, parseWire, read, shape, type UpstreamResponse, WireMismatch } from '../perfectscale/endpoint.js';
@@ -519,7 +519,7 @@ function issueList(workload: Workload, type: string): readonly string[] {
 
 /** The default row: identity, replicas, three 30-day money figures, indicators as `Name:severity`, automation, policy. About 60 tokens. */
 export function summaryRow(workload: Workload): JsonObject {
-    return {
+    return compact({
         id: workload.id,
         namespace: workload.namespace,
         name: workload.name,
@@ -533,7 +533,7 @@ export function summaryRow(workload: Workload): JsonObject {
         automation: workload.automation,
         policy: workload.policy,
         muted: workload.muted ? true : undefined,
-    };
+    });
 }
 
 function pair(now: number | null, rec: number | null): JsonObject {
@@ -562,24 +562,24 @@ function differs(container: Container): boolean {
 
 /** `summaryRow` plus, per container, current and recommended requests and limits. Only containers where they differ. */
 export function recommendationRow(workload: Workload): JsonObject {
-    return {
+    return compact({
         ...summaryRow(workload),
         containers: workload.containers.filter(differs).map((container) => ({ name: container.name, ...resourceChanges(container) })),
-    };
+    });
 }
 
 function indicatorText(indicator: Indicator): string {
     return `${indicator.name}:${indicator.type}:${indicator.severity}`;
 }
 
-/** Everything, for `ps_get_workload`: containers with usage percentiles, both cost windows, labels. */
+/** Everything, for `ps_get_workload`: containers with usage percentiles, both cost windows, and the labels exactly as received. */
 export function workloadDetail(workload: Workload): JsonObject {
     const percentiles = (value: Container['usage']['cpuCores']): JsonObject => ({
         p90: round(value.p90, 3),
         p95: round(value.p95, 3),
         p100: round(value.p100, 3),
     });
-    return {
+    const described = compact({
         id: workload.id,
         namespace: workload.namespace,
         name: workload.name,
@@ -602,8 +602,8 @@ export function workloadDetail(workload: Workload): JsonObject {
             cpu_cores_used: percentiles(container.usage.cpuCores),
             mem_mib_used: percentiles(container.usage.memoryMiB),
         })),
-        labels: workload.labels,
-    };
+    });
+    return { ...described, labels: workload.labels };
 }
 
 interface LoadedSnapshot {

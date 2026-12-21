@@ -21,7 +21,7 @@ const clusterSchema = z.looseObject({
 });
 
 const clusterDetailSchema = clusterSchema.extend({
-    emission: z.record(z.string(), measurement).catch({}),
+    emission: z.record(z.string(), measurement).optional().catch(undefined),
 });
 
 export type Cluster = z.output<typeof clusterSchema>;
@@ -164,9 +164,8 @@ const getCluster = readTool({
                     last_data_at: detail.lastTransmittedAt,
                 },
                 period: args.period,
-                emission: detail.emission,
             },
-            { from: fetched },
+            { from: fetched, received: { emission: detail.emission } },
         );
     },
 });

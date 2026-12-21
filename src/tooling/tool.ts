@@ -6,7 +6,7 @@
 import type { ToolAnnotations } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 
-import { compact, type JsonObject } from '../json.js';
+import { dropAbsent, type JsonObject } from '../json.js';
 import type { Page, PageAnchor, PageRequest } from '../paging.js';
 import type { Fetched, PsReader, PsWriter } from '../perfectscale/client.js';
 
@@ -172,11 +172,21 @@ export function annotationsFor(access: Access): ToolAnnotations {
     }
 }
 
+/**
+ * Build a `RecordOutput`. `body` is what the server builds, and loses its `undefined` and `null`
+ * values. `received` is a document from PerfectScale: its keys follow `body` and reach the
+ * model with every key and value as received, because a `null` there can carry meaning.
+ */
 export function record(
     body: JsonObject,
-    options?: { readonly from?: Fetched<unknown>; readonly shed?: readonly string[] },
+    options?: { readonly from?: Fetched<unknown>; readonly shed?: readonly string[]; readonly received?: JsonObject },
 ): RecordOutput {
-    return { kind: 'record', body: compact(body), shed: options?.shed ?? [], asOfMs: options?.from?.fetchedAtMs ?? null };
+    return {
+        kind: 'record',
+        body: { ...dropAbsent(body), ...options?.received },
+        shed: options?.shed ?? [],
+        asOfMs: options?.from?.fetchedAtMs ?? null,
+    };
 }
 
 /** Build a `ListOutput` from a fetched page: project each item, carry total, anchors and fetch time. */
@@ -189,9 +199,9 @@ export function rows<T>(spec: {
     const { value, fetchedAtMs } = spec.fetched;
     return {
         kind: 'list',
-        head: compact(spec.head),
+        head: dropAbsent(spec.head),
         key: spec.key,
-        rows: value.items.map((item) => compact(spec.row(item))),
+        rows: value.items.map((item) => dropAbsent(spec.row(item))),
         total: value.total,
         at: value.at,
         after: value.after,

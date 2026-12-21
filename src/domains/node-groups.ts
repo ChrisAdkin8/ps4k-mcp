@@ -5,7 +5,7 @@
  */
 import * as z from 'zod/v4';
 
-import { type JsonObject, type JsonValue, round } from '../json.js';
+import { compact, type JsonObject, type JsonValue, round } from '../json.js';
 import { bodyOf, CAMEL_QUERY, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { clusterArg, resolveCluster } from './clusters.js';
@@ -115,7 +115,7 @@ export function nodeGroupRow(group: NodeGroup): JsonObject {
         requested: round(stats.requested[key] ?? null, 3),
         used: round(stats.used[key] ?? null, 3),
     });
-    return {
+    return compact({
         id: group.id,
         autoscaler: group.autoscalerType,
         nodes: group.nodes == null ? undefined : { min: group.nodes.min, max: group.nodes.max, avg: round(group.nodes.avg) },
@@ -136,7 +136,7 @@ export function nodeGroupRow(group: NodeGroup): JsonObject {
             })),
             changes: rec.changes.map((change) => change.title),
         },
-    };
+    });
 }
 
 const periodArg = z.enum(PERIOD_WORDS).optional().describe('Window for utilization and idle cost. Default 30d. Savings always use 30 days.');
@@ -203,11 +203,9 @@ const getNodeGroup = readTool({
             },
         });
         const { data, meta } = fetched.value;
-        // The detail is returned as received, so the model sees every field PerfectScale sent.
-        const detail = data as unknown as Record<string, JsonValue>;
         return record(
-            { cluster, period: args.period ?? '30d', timeframe: meta?.timeframe, pricing_source: meta?.pricingSource, ...detail },
-            { from: fetched, shed: ['labels', 'nodeTypes'] },
+            { cluster, period: args.period ?? '30d', timeframe: meta?.timeframe, pricing_source: meta?.pricingSource },
+            { from: fetched, shed: ['labels', 'nodeTypes'], received: data as unknown as Record<string, JsonValue> },
         );
     },
 });

@@ -6,7 +6,7 @@
 import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
-import type { JsonObject, JsonValue } from '../json.js';
+import { compact, type JsonObject, type JsonValue } from '../json.js';
 import { bodyOf, CAMEL_QUERY, money, paged, pageOf, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { clusterArg, resolveCluster } from './clusters.js';
@@ -127,7 +127,7 @@ export function filterExpression(filter: UnevictableFilter): string | undefined 
 
 /** Pod, namespace, owning workload, node group, reason codes, blocked cost per hour, blocked nodes, muted. Pure. */
 export function podRow(row: z.output<typeof podRowSchema>): JsonObject {
-    return {
+    return compact({
         id: row.id,
         name: row.name,
         namespace: row.namespace,
@@ -137,7 +137,7 @@ export function podRow(row: z.output<typeof podRowSchema>): JsonObject {
         blocked_cost_hourly: row.blockedCostHourly,
         blocked_nodes: row.blockedNodeCount,
         muted: row.mute ? true : undefined,
-    };
+    });
 }
 
 const listPods = listTool({
@@ -185,9 +185,11 @@ const getPod = readTool({
     async run(args, { ps }) {
         const cluster = await resolveCluster(ps, args.cluster);
         const fetched = await ps.read(endpoints.getPod, { path: { clusterUid: cluster.uid, podUid: args.pod_id } });
-        // The pod is returned as received. Reasons and remediation are never shed.
-        const pod = fetched.value as unknown as Record<string, JsonValue>;
-        return record({ cluster, ...pod }, { from: fetched, shed: ['annotations', 'siblingPodNames', 'spec', 'labels'] });
+        // Reasons and remediation are never shed.
+        return record(
+            { cluster },
+            { from: fetched, shed: ['annotations', 'siblingPodNames', 'spec', 'labels'], received: fetched.value as unknown as Record<string, JsonValue> },
+        );
     },
 });
 
@@ -204,14 +206,15 @@ const listMutes = listTool({
             head: { cluster },
             key: 'muted_workloads',
             fetched,
-            row: (muted) => ({
-                workload_id: muted.id,
-                namespace: muted.namespace,
-                workload: muted.workloadName,
-                note: muted.note,
-                muted_by: muted.createdBy,
-                muted_at: muted.createTime,
-            }),
+            row: (muted) =>
+                compact({
+                    workload_id: muted.id,
+                    namespace: muted.namespace,
+                    workload: muted.workloadName,
+                    note: muted.note,
+                    muted_by: muted.createdBy,
+                    muted_at: muted.createTime,
+                }),
         });
     },
 });

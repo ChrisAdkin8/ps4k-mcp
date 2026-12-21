@@ -4,7 +4,7 @@
 import * as z from 'zod/v4';
 
 import { fail, ToolError } from '../failure.js';
-import type { JsonObject, JsonValue } from '../json.js';
+import { compact, type JsonObject, type JsonValue } from '../json.js';
 import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
@@ -182,7 +182,7 @@ async function withClusterUids(
 
 /** Identity, where it fired, severity, status, indicator, who acknowledged it, first and last seen. Pure. */
 export function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
-    return {
+    return compact({
         id: alert.id,
         type: alert.alert_type,
         severity: alert.alert_severity_level,
@@ -196,7 +196,7 @@ export function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
         created_at: alert.created_at,
         last_seen: alert.last_seen,
         rule_id: alert.alert_config,
-    };
+    });
 }
 
 const listAlerts = listTool({
@@ -293,17 +293,18 @@ const listRules = listTool({
             head: {},
             key: 'rules',
             fetched: { value: paginate(fetched.value, page), fetchedAtMs: fetched.fetchedAtMs },
-            row: (rule) => ({
-                id: rule.id,
-                name: rule.name,
-                level: rule.level,
-                scope: rule.scope,
-                granularity: rule.granularity,
-                threshold_amount: rule.threshold_amount,
-                threshold_percentage: rule.threshold_percentage,
-                created_by: rule.created_by,
-                created_at: rule.created_at,
-            }),
+            row: (rule) =>
+                compact({
+                    id: rule.id,
+                    name: rule.name,
+                    level: rule.level,
+                    scope: rule.scope,
+                    granularity: rule.granularity,
+                    threshold_amount: rule.threshold_amount,
+                    threshold_percentage: rule.threshold_percentage,
+                    created_by: rule.created_by,
+                    created_at: rule.created_at,
+                }),
         });
     },
 });
@@ -318,7 +319,7 @@ const getRule = readTool({
             if (error instanceof ToolError && error.failure.kind === 'not_found') fail({ ...error.failure, hint: 'Pass an id from ps_list_alert_rules.' });
             throw error;
         });
-        return record({ rule: fetched.value }, { from: fetched });
+        return record({}, { from: fetched, received: { rule: fetched.value } });
     },
 });
 
