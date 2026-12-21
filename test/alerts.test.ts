@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { CLUSTERS, DEV, PROD } from './fixtures.js';
+import { connect } from './harness.js';
+
+const RULE_ID = '5f0c2d9e-3a41-4b7f-9c0e-2d4b8a71e5aa';
+
+function alert(i: number): Record<string, unknown> {
+    return {
+        id: `00000000-0000-4000-8000-00000000000${i}`,
+        tenant_id: 't',
+        cluster_uid: PROD,
+        workload_id: 'payments-Deployment-api',
+        workload_name: 'api',
+        workload_type: 'Deployment',
+        container_id: 'app',
+        namespace: 'payments',
+        status: 'active',
+        alert_type: 'resilience',
+        acknowledge: { user_id: 'u1', user_name: 'Dana', updated_at: '2026-12-20T00:00:00Z' },
+        indicator: 'OOM',
+        alert_config: RULE_ID,
+        metadata: {},
+        last_seen: '2026-12-21T09:00:00Z',
+        created_at: `2026-12-1${i}T00:00:00Z`,
+        updated_at: '2026-12-21T09:00:00Z',
+        workload_automation_status_v2: 'NotEnabled',
+        notify_status: 'success',
+        routed_channels: [],
+        alert_severity_level: 'high',
+    };
+}
+
+test('ps_list_alerts maps model filter names to wire names, resolves clusters and pages with a total', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed('POST /alerts', [alert(1), alert(2), alert(3)]);
+    const args = {
+        filters: { severity: ['high'], cluster: ['prod-us-east-1', DEV], automation_status: ['NotEnabled'], acknowledged: true },
+        exclude: { namespace: ['kube-system'], status: ['resolved'] },
+        sort_by: 'last_seen',
+        limit: 2,
+    };
+    const first = await h.call('ps_list_alerts', args);
+    assert.equal(first.isError, false, first.text);
+    assert.equal(first.json?.total, 3);
+    assert.equal(first.json?.sort, 'last_seen desc');
+    assert.deepEqual((first.json?.alerts as unknown[])[0], {
+        id: '00000000-0000-4000-8000-000000000001',
+        type: 'resilience',
+        severity: 'high',
+        status: 'active',
+        indicator: 'OOM',
+        cluster_uid: PROD,
+        namespace: 'payments',
+        workload: 'Deployment/api',
+        container: 'app',
+        acknowledged_by: 'Dana',
+        created_at: '2026-12-11T00:00:00Z',
+        last_seen: '2026-12-21T09:00:00Z',
+        rule_id: RULE_ID,
+    });
+    const second = await h.call('ps_list_alerts', { ...args, cursor: first.json?.next_cursor });
+    assert.deepEqual((second.json?.alerts as { id: string }[]).map((row) => row.id), ['00000000-0000-4000-8000-000000000003']);
+
+    const body = {
+        excluded_filters: { namespace: ['kube-system'], status: ['resolved'] },
+        filters: { acknowledged: true, alert_severity_level: ['high'], cluster_uid: [PROD, DEV], workload_automation_status_v2: ['NotEnabled'] },
+        page_size: 2,
+        sort: { by: 'last_seen', direction: 'desc' },
+    };
+    assert.deepEqual(h.fake.sent('POST /alerts').map((request) => request.body), [body, { ...body, page_token: 'off-2' }]);
+    await h.close();
+});
+
+test('a field in both filters and exclude fails before any request', async () => {
+    const h = await connect();
+    const result = await h.call('ps_list_alerts', { filters: { namespace: ['a'] }, exclude: { namespace: ['b'] } });
+    assert.equal(result.text, 'namespace appears in both filters and exclude. Keep each field in one of them.');
+    assert.equal(h.fake.requests.length, 0);
+    await h.close();
+});
+
+test('ps_alert_summary counts active alerts by type', async () => {
+    const h = await connect();
+    h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 4, cost: 2, waste: 9 } } });
+    const result = await h.call('ps_alert_summary');
+    assert.deepEqual(result.json, {
+        active: { resilience: 4, cost: 2, waste: 9 },
+        meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 8, resets_in_s: 60 } },
+    });
+    await h.close();
+});
+
+test('ps_list_alert_filter_values reads one facet with a search on its wire field', async () => {
+    const h = await connect();
+    h.fake.respond('POST /alerts/facets', { data: { namespace: ['payments', 'platform', 'ledger'], alert_severity_level: ['high'] } });
+    const result = await h.call('ps_list_alert_filter_values', { field: 'namespace', search: 'p', filters: { severity: ['high'] }, limit: 2 });
+    assert.deepEqual(result.json?.values, [{ value: 'payments' }, { value: 'platform' }]);
+    assert.equal(result.json?.total, 3);
+    assert.deepEqual(h.fake.sent('POST /alerts/facets')[0]?.body, { search: { namespace: 'p' }, selected: { alert_severity_level: ['high'] } });
+    await h.close();
+});
+
+test('alert rules list compactly and one rule reads in full', async () => {
+    const h = await connect();
+    h.fake.seed('GET /alerts/rules', [
+        { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', granularity: 'day', created_at: '2026-01-01T00:00:00Z', created_by: 'ops@example.com' },
+    ]);
+    const rule = { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', period: { granularity: 'day' }, targets: [{ cluster_uid: PROD }], threshold: { percentage: 10 } };
+    h.fake.respond('GET /alerts/rules/{id}', { data: rule });
+    const list = await h.call('ps_list_alert_rules');
+    assert.deepEqual(list.json?.rules, [
+        { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', granularity: 'day', created_by: 'ops@example.com', created_at: '2026-01-01T00:00:00Z' },
+    ]);
+    const one = await h.call('ps_get_alert_rule', { rule_id: RULE_ID });
+    assert.deepEqual(one.json?.rule, rule);
+    assert.deepEqual(h.fake.sent('GET /alerts/rules/{id}'), [{ path: `/alerts/rules/${RULE_ID}`, query: {}, body: null }]);
+    await h.close();
+});

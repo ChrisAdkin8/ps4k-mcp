@@ -215,5 +215,62 @@
     "required": [
       "group_by"
     ]
+  },
+  {
+    "name": "ps_list_alerts",
+    "title": "List alerts",
+    "description": "Resilience, cost and waste alerts with filters and sorting. Returns the total number of matches, so limit 1 is a cheap count. Resilience alerts older than 30 days are not kept.",
+    "arguments": [
+      "filters",
+      "exclude",
+      "sort_by",
+      "order",
+      "limit",
+      "cursor"
+    ],
+    "required": []
+  },
+  {
+    "name": "ps_alert_summary",
+    "title": "Alert summary",
+    "description": "Number of active alerts by type: resilience, cost and waste.",
+    "arguments": [],
+    "required": []
+  },
+  {
+    "name": "ps_list_alert_filter_values",
+    "title": "List alert filter values",
+    "description": "Distinct values present in alerts for one filter field, for example which namespaces or indicators currently have alerts.",
+    "arguments": [
+      "field",
+      "search",
+      "filters",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "field"
+    ]
+  },
+  {
+    "name": "ps_list_alert_rules",
+    "title": "List alert rules",
+    "description": "Alert rules of the tenant: name, level, scope, granularity and thresholds.",
+    "arguments": [
+      "limit",
+      "cursor"
+    ],
+    "required": []
+  },
+  {
+    "name": "ps_get_alert_rule",
+    "title": "Get alert rule",
+    "description": "Full configuration of one alert rule: targets, period, threshold and notification channels.",
+    "arguments": [
+      "rule_id"
+    ],
+    "required": [
+      "rule_id"
+    ]
   }
 ]

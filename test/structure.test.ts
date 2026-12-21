@@ -27,3 +27,16 @@ test('every file in src/domains/ is registered in domains/index.ts', async () =>
     }
     assert.deepEqual(unregistered, []);
 });
+
+test('every operation in spec/operations.json is an endpoint, the auth call, or not exposed with a reason', async () => {
+    const { allEndpoints, notExposed } = await import('../src/domains/index.js');
+    const { AUTH_OPERATION } = await import('../src/perfectscale/client.js');
+    const { operationOf } = await import('../src/perfectscale/endpoint.js');
+    const spec = JSON.parse(readFileSync(new URL('../spec/operations.json', import.meta.url), 'utf8')) as { operations: { method: string; path: string }[] };
+    const documented = spec.operations.map((operation) => `${operation.method} ${operation.path}`).sort();
+    const endpoints = allEndpoints.map(operationOf);
+
+    assert.deepEqual([...endpoints, AUTH_OPERATION, ...Object.keys(notExposed)].sort(), documented);
+    assert.equal(new Set(endpoints).size, endpoints.length, 'no operation has two endpoints');
+    for (const [operation, reason] of Object.entries(notExposed)) assert.ok(reason.length > 20, `${operation} states why it is not exposed`);
+});
