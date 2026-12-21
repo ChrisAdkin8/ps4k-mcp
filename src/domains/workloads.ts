@@ -241,7 +241,7 @@ export const endpoints = {
     listWorkloads: read({
         method: 'GET',
         path: '/clusters/{cluster_uid}/workloads',
-        query: shape<{ period: (typeof PERIODS)[number]; expandEphemeralWorkloads?: boolean }>(),
+        query: shape<{ period: (typeof PERIODS)[number]; expandEphemeralWorkloads?: true }>(),
         parse: parseSnapshot,
     }),
 };
@@ -636,7 +636,11 @@ interface LoadedSnapshot {
     readonly fetched: Fetched<WorkloadSnapshot>;
 }
 
-/** The one call all three tools share: resolve the cluster, read the (cached) snapshot. */
+/**
+ * The one call all three tools share: resolve the cluster, read the (cached) snapshot.
+ * `expandEphemeralWorkloads` is sent only when true, so `expand_ephemeral: false` and an omitted
+ * one are the same request and share one snapshot.
+ */
 async function loadSnapshot(
     ps: PsReader,
     args: { readonly cluster: string; readonly period: (typeof PERIODS)[number]; readonly expand_ephemeral?: boolean | undefined },
@@ -644,7 +648,7 @@ async function loadSnapshot(
     const cluster = await resolveCluster(ps, args.cluster);
     const fetched = await ps.read(endpoints.listWorkloads, {
         path: { cluster_uid: cluster.uid },
-        query: { period: args.period, expandEphemeralWorkloads: args.expand_ephemeral },
+        query: { period: args.period, expandEphemeralWorkloads: args.expand_ephemeral === true ? true : undefined },
     });
     return { cluster, fetched };
 }
@@ -755,6 +759,7 @@ const getWorkload = readTool({
         cluster: scopeArgs.cluster,
         workload_id: z.string().min(1).describe('The id of a row from ps_list_workloads.'),
         period: scopeArgs.period,
+        expand_ephemeral: z.boolean().optional().describe('true opens an id that ps_list_workloads returned with expand_ephemeral true.'),
     }),
     async run(args, { ps }) {
         const { cluster, fetched } = await loadSnapshot(ps, args);
@@ -764,7 +769,9 @@ const getWorkload = readTool({
             const similar = [...fetched.value.byId.keys()].filter((id) => id.toLowerCase().includes(tail)).slice(0, 5);
             const hints = [
                 similar.length > 0 ? `Similar ids: ${similar.join(', ')}.` : 'ps_list_workloads lists valid ids.',
-                fetched.value.ephemeral === null ? '' : 'Short-lived pods are collapsed in this cluster, so their ids appear only with ps_list_workloads expand_ephemeral true.',
+                fetched.value.ephemeral === null || args.expand_ephemeral === true
+                    ? ''
+                    : 'Short-lived pods are collapsed in this data. An id that ps_list_workloads returned with expand_ephemeral true opens only with expand_ephemeral true.',
             ];
             return fail({
                 kind: 'not_found',

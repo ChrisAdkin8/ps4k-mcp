@@ -81,7 +81,8 @@
     "arguments": [
       "cluster",
       "workload_id",
-      "period"
+      "period",
+      "expand_ephemeral"
     ],
     "required": [
       "cluster",
