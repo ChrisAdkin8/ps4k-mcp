@@ -9,6 +9,7 @@ import type { Config } from '../config.js';
 import type { AnyEndpoint } from '../perfectscale/endpoint.js';
 import type { Tool } from '../tooling/tool.js';
 import * as clusters from './clusters.js';
+import * as workloads from './workloads.js';
 
 interface Domain {
     readonly tools: readonly Tool[];
@@ -16,7 +17,7 @@ interface Domain {
 }
 
 /** Order is the order of `tools/list` and of the README table. */
-const domains: readonly Domain[] = [clusters];
+const domains: readonly Domain[] = [clusters, workloads];
 
 export const allTools: readonly Tool[] = domains.flatMap((domain) => domain.tools);
 

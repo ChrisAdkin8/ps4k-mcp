@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { groupWorkloads, matchWorkloads, parseGroupBy, parseSnapshot, rankWorkloads, totalWorkloads } from '../src/domains/workloads.js';
+import { ToolError } from '../src/failure.js';
+import { CLUSTERS, PROD, workload, WORKLOADS } from './fixtures.js';
+import { connect, type Harness } from './harness.js';
+
+const META = { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } };
+const CLUSTER = { uid: PROD, name: 'prod-us-east-1' };
+const EPHEMERAL = { cost_30d: 5000, note: 'Short-lived pods collapsed into one row, left out of rows and totals. expand_ephemeral true lists them.' };
+const CHECKOUT_ROW = {
+    id: 'payments-Deployment-checkout-api',
+    namespace: 'payments',
+    name: 'checkout-api',
+    type: 'Deployment',
+    replicas: 6,
+    cost_30d: 2210.4,
+    wasted_30d: 1304.2,
+    potential_savings_30d: 1190,
+    risk: ['CpuThrottling:2'],
+    waste: ['OverProvisionedMemRequest:3'],
+    automation: 'NotEnabled',
+    policy: 'balanced',
+};
+
+async function seeded(): Promise<Harness> {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seedWorkloads(PROD, WORKLOADS);
+    return h;
+}
+
+function ids(result: { json: Record<string, unknown> | undefined }): string[] {
+    return (result.json?.workloads as { id: string }[]).map((row) => row.id);
+}
+
+test('ps_list_workloads ranks by waste and reports totals over every match', async () => {
+    const h = await seeded();
+    const result = await h.call('ps_list_workloads', { cluster: 'prod-us-east-1', namespace: ['payments'], limit: 2 });
+    const { next_cursor: cursor, ...rest } = result.json ?? {};
+    assert.equal(typeof cursor, 'string');
+    assert.deepEqual(rest, {
+        cluster: CLUSTER,
+        period: '30d',
+        sort: 'wasted_cost desc',
+        cluster_workloads: 5,
+        ephemeral: EPHEMERAL,
+        malformed_rows_skipped: 1,
+        totals: { cost_30d: 6265.15, wasted_30d: 2227.8, potential_savings_30d: 1838.2 },
+        total: 3,
+        workloads: [
+            CHECKOUT_ROW,
+            {
+                id: 'payments-StatefulSet-ledger-db',
+                namespace: 'payments',
+                name: 'ledger-db',
+                type: 'StatefulSet',
+                replicas: 3,
+                cost_30d: 3904.75,
+                wasted_30d: 911.6,
+                potential_savings_30d: 640.2,
+                waste: ['OverProvisionedCpuRequest:2'],
+                automation: 'Active',
+                policy: 'extraHeadroom',
+            },
+        ],
+        returned: 2,
+        meta: META,
+    });
+    assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}/workloads'), [{ path: `/clusters/${PROD}/workloads`, query: { period: '30d' }, body: null }]);
+
+    const next = await h.call('ps_list_workloads', { cluster: 'prod-us-east-1', namespace: ['payments'], limit: 2, cursor });
+    assert.deepEqual(ids(next), ['payments-Deployment-fraud-worker']);
+    assert.equal(next.json?.next_cursor, undefined);
+    await h.close();
+});
+
+test('listing, summarizing and opening a workload costs one workloads request', async () => {
+    const h = await seeded();
+    await h.call('ps_list_workloads', { cluster: 'prod-us-east-1', limit: 2 });
+    await h.call('ps_summarize_workloads', { cluster: 'prod-us-east-1' });
+    const detail = await h.call('ps_get_workload', { cluster: 'prod-us-east-1', workload_id: 'payments-Deployment-checkout-api' });
+    assert.deepEqual(detail.json, {
+        cluster: CLUSTER,
+        period: '30d',
+        workload: {
+            id: 'payments-Deployment-checkout-api',
+            namespace: 'payments',
+            name: 'checkout-api',
+            type: 'Deployment',
+            replicas: { avg: 6, max: 7 },
+            running_minutes: 43200,
+            policy: 'balanced',
+            automation: 'NotEnabled',
+            muted: false,
+            cost: { past_30d: { total: 2210.4, wasted: 1304.2, per_hour: 3.07 }, next_30d: { potential_savings: 1190, cost_increase: 0 } },
+            indicators: ['CpuThrottling:risk:2', 'OverProvisionedMemRequest:waste:3'],
+            containers: [
+                {
+                    name: 'app',
+                    indicators: ['CpuThrottling:risk:2', 'OverProvisionedMemRequest:waste:3'],
+                    cpu_request_cores: { now: 0.5, rec: 0.9 },
+                    cpu_limit_cores: { now: 1, rec: 1 },
+                    mem_request_mib: { now: 4096, rec: 1280 },
+                    mem_limit_mib: { now: 4096, rec: 1280 },
+                    cpu_cores_used: { p90: 0.31, p95: 0.4, p100: 0.9 },
+                    mem_mib_used: { p90: 300, p95: 320, p100: 410 },
+                },
+            ],
+            labels: { app: 'checkout-api', team: 'payments' },
+        },
+        meta: META,
+    });
+    assert.equal(h.fake.count('POST /auth/public_auth'), 1);
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    assert.equal(h.fake.count('GET /clusters/{cluster_uid}/workloads'), 1);
+    await h.close();
+});
+
+test('filters narrow the rows and the totals together', async () => {
+    const h = await seeded();
+    const call = (args: Record<string, unknown>) => h.call('ps_list_workloads', { cluster: PROD, ...args });
+    assert.deepEqual(ids(await call({ issue: 'risk' })), ['payments-Deployment-checkout-api', 'payments-Deployment-fraud-worker', 'platform-Deployment-metrics']);
+    assert.deepEqual(ids(await call({ issue: 'risk', min_severity: 2 })), ['payments-Deployment-checkout-api', 'payments-Deployment-fraud-worker']);
+    assert.deepEqual(ids(await call({ indicator: ['OOM', 'OverProvisionedCpuRequest'] })), ['payments-StatefulSet-ledger-db', 'payments-Deployment-fraud-worker']);
+    assert.deepEqual(ids(await call({ automation: ['Active'] })), ['payments-StatefulSet-ledger-db']);
+    assert.deepEqual(ids(await call({ labels: { team: 'payments' }, type: ['statefulset'] })), ['payments-StatefulSet-ledger-db']);
+    const named = await call({ name_contains: 'INGRESS' });
+    assert.deepEqual(ids(named), ['platform-DaemonSet-ingress']);
+    assert.deepEqual(named.json?.totals, { cost_30d: 800, wasted_30d: 400, potential_savings_30d: 350 });
+    const none = await call({ namespace: ['nowhere'] });
+    assert.deepEqual([none.json?.total, none.json?.returned, none.json?.workloads], [0, 0, []]);
+    assert.equal(h.fake.count('GET /clusters/{cluster_uid}/workloads'), 1);
+    await h.close();
+});
+
+test('sort_by and order rank the rows, and the recommendations view adds the changed containers', async () => {
+    const h = await seeded();
+    const call = (args: Record<string, unknown>) => h.call('ps_list_workloads', { cluster: PROD, ...args });
+    assert.deepEqual(ids(await call({ sort_by: 'total_cost', limit: 2 })), ['payments-StatefulSet-ledger-db', 'payments-Deployment-checkout-api']);
+    assert.deepEqual(ids(await call({ sort_by: 'total_cost', order: 'asc', limit: 2 })), ['payments-Deployment-fraud-worker', 'platform-Deployment-metrics']);
+    assert.deepEqual(ids(await call({ sort_by: 'name', limit: 2 })), ['payments-Deployment-checkout-api', 'payments-Deployment-fraud-worker']);
+    assert.deepEqual(ids(await call({ sort_by: 'risk', limit: 3 })), ['payments-Deployment-fraud-worker', 'payments-Deployment-checkout-api', 'platform-Deployment-metrics']);
+    assert.deepEqual(ids(await call({ sort_by: 'cost_increase', limit: 1 })), ['platform-DaemonSet-ingress']);
+
+    const view = await call({ view: 'recommendations', limit: 2 });
+    assert.deepEqual(view.json?.workloads, [
+        {
+            ...CHECKOUT_ROW,
+            containers: [
+                {
+                    name: 'app',
+                    cpu_request_cores: { now: 0.5, rec: 0.9 },
+                    cpu_limit_cores: { now: 1, rec: 1 },
+                    mem_request_mib: { now: 4096, rec: 1280 },
+                    mem_limit_mib: { now: 4096, rec: 1280 },
+                },
+            ],
+        },
+        {
+            id: 'payments-StatefulSet-ledger-db',
+            namespace: 'payments',
+            name: 'ledger-db',
+            type: 'StatefulSet',
+            replicas: 3,
+            cost_30d: 3904.75,
+            wasted_30d: 911.6,
+            potential_savings_30d: 640.2,
+            waste: ['OverProvisionedCpuRequest:2'],
+            automation: 'Active',
+            policy: 'extraHeadroom',
+        },
+    ]);
+    await h.close();
+});
+
+test('ps_summarize_workloads groups by namespace, indicator and label', async () => {
+    const h = await seeded();
+    const byNamespace = await h.call('ps_summarize_workloads', { cluster: 'prod-us-east-1' });
+    assert.deepEqual(byNamespace.json, {
+        cluster: CLUSTER,
+        period: '30d',
+        group_by: 'namespace',
+        sort: 'wasted_cost desc',
+        cluster_workloads: 5,
+        ephemeral: EPHEMERAL,
+        malformed_rows_skipped: 1,
+        matched_workloads: 5,
+        totals: { cost_30d: 7365.15, wasted_30d: 2627.8, potential_savings_30d: 2188.2 },
+        total: 2,
+        groups: [
+            { key: 'payments', workloads: 3, at_risk: 2, wasteful: 2, totals: { cost_30d: 6265.15, wasted_30d: 2227.8, potential_savings_30d: 1838.2 } },
+            { key: 'platform', workloads: 2, at_risk: 1, wasteful: 0, totals: { cost_30d: 1100, wasted_30d: 400, potential_savings_30d: 350 } },
+        ],
+        returned: 2,
+        meta: META,
+    });
+
+    const byIndicator = await h.call('ps_summarize_workloads', { cluster: PROD, group_by: 'indicator', sort_by: 'name' });
+    assert.deepEqual(
+        (byIndicator.json?.groups as { key: string; workloads: number }[]).map((group) => [group.key, group.workloads]),
+        [
+            ['(none)', 1],
+            ['CpuThrottling', 2],
+            ['OOM', 1],
+            ['OverProvisionedCpuRequest', 1],
+            ['OverProvisionedMemRequest', 1],
+        ],
+    );
+    const byLabel = await h.call('ps_summarize_workloads', { cluster: PROD, group_by: 'label:team', namespace: ['payments'] });
+    assert.deepEqual(
+        (byLabel.json?.groups as { key: string; workloads: number }[]).map((group) => [group.key, group.workloads]),
+        [
+            ['payments', 2],
+            ['risk', 1],
+        ],
+    );
+    const invalid = await h.call('ps_summarize_workloads', { cluster: PROD, group_by: 'owner' });
+    assert.equal(invalid.isError, true);
+    assert.match(invalid.text, /^Input validation error/);
+    await h.close();
+});
+
+test('the collapsed ephemeral row stays out, and expand_ephemeral asks upstream for the full list', async () => {
+    const h = await seeded();
+    const ranked = await h.call('ps_list_workloads', { cluster: PROD, sort_by: 'total_cost', limit: 1 });
+    assert.deepEqual(ids(ranked), ['payments-StatefulSet-ledger-db']);
+    await h.call('ps_list_workloads', { cluster: PROD, expand_ephemeral: true, period: '7d' });
+    assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}/workloads')[1], {
+        path: `/clusters/${PROD}/workloads`,
+        query: { expandEphemeralWorkloads: 'true', period: '7d' },
+        body: null,
+    });
+    await h.close();
+});
+
+test('an unknown workload id suggests similar ids', async () => {
+    const h = await seeded();
+    const result = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-ledger' });
+    assert.equal(result.isError, true);
+    assert.equal(
+        result.text,
+        `Not found: cluster ${PROD} has no workload with id payments-Deployment-ledger in the 30d data. Similar ids: payments-StatefulSet-ledger-db. Short-lived pods are collapsed in this cluster, so their ids appear only with ps_list_workloads expand_ephemeral true.`,
+    );
+    await h.close();
+});
+
+test('the snapshot reads every documented field variant', () => {
+    const variant = {
+        ...workload({ namespace: 'a', name: 'old', cost: 50 }),
+        indicators: [{ name: 'OOM', type: 'risk', severity: 3 }],
+        muteStatus: { isMuted: true, muteExpiry: '2027-01-01T00:00:00Z' },
+        costAnalysis: { pastPeriod: { totalCost: 50, wastedCost: 5, costPerHour: 0.07 }, projected30Days: { costIncrease: 1, potentialSavings: 4 } },
+        containers: 'garbage',
+    };
+    const snapshot = parseSnapshot({ status: 200, body: { meta: { count: 1 }, data: [variant] } });
+    const [parsed] = snapshot.list;
+    assert.deepEqual(parsed?.indicators, [{ name: 'OOM', type: 'risk', severity: 3 }]);
+    assert.equal(parsed?.muted, true);
+    assert.equal(parsed?.muteExpires, '2027-01-01T00:00:00Z');
+    assert.deepEqual(parsed?.cost, { total: 50, wasted: 5, perHour: 0.07, potentialSavings: 4, costIncrease: 1 });
+    assert.deepEqual(parsed?.containers, []);
+});
+
+test('the pure reductions rank stably, total, and reject an unknown grouping', () => {
+    const { list } = parseSnapshot({
+        status: 200,
+        body: { data: [workload({ namespace: 'a', name: 'b', wasted: 5 }), workload({ namespace: 'a', name: 'a', wasted: 5 }), workload({ namespace: 'b', name: 'c', wasted: 9 })] },
+    });
+    assert.deepEqual(rankWorkloads(list, 'wasted_cost', undefined).map((w) => w.id), ['b-Deployment-c', 'a-Deployment-a', 'a-Deployment-b']);
+    assert.deepEqual(totalWorkloads(matchWorkloads(list, { namespace: ['a'], min_severity: 1 })), { cost_30d: 200, wasted_30d: 10, potential_savings_30d: 10 });
+    assert.deepEqual(groupWorkloads(list, { by: 'namespace' }, 'name', undefined).map((group) => group.key), ['a', 'b']);
+    assert.throws(() => parseGroupBy('label:'), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
+    assert.deepEqual(parseGroupBy('label:app.kubernetes.io/name'), { by: 'label', key: 'app.kubernetes.io/name' });
+});

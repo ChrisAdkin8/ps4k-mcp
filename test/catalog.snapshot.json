@@ -21,5 +21,71 @@
     "required": [
       "cluster"
     ]
+  },
+  {
+    "name": "ps_list_workloads",
+    "title": "List workloads",
+    "description": "Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical.",
+    "arguments": [
+      "cluster",
+      "period",
+      "expand_ephemeral",
+      "namespace",
+      "name_contains",
+      "type",
+      "issue",
+      "min_severity",
+      "indicator",
+      "automation",
+      "labels",
+      "sort_by",
+      "order",
+      "view",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "cluster"
+    ]
+  },
+  {
+    "name": "ps_summarize_workloads",
+    "title": "Summarize workloads",
+    "description": "Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads.",
+    "arguments": [
+      "cluster",
+      "period",
+      "expand_ephemeral",
+      "group_by",
+      "namespace",
+      "name_contains",
+      "type",
+      "issue",
+      "min_severity",
+      "indicator",
+      "automation",
+      "labels",
+      "sort_by",
+      "order",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "cluster"
+    ]
+  },
+  {
+    "name": "ps_get_workload",
+    "title": "Get workload",
+    "description": "Everything about one workload: per-container usage percentiles, current and recommended requests and limits, indicators, labels and cost.",
+    "arguments": [
+      "cluster",
+      "workload_id",
+      "period"
+    ],
+    "required": [
+      "cluster",
+      "workload_id"
+    ]
   }
 ]
