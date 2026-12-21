@@ -1,6 +1,6 @@
 /**
  * The one list of tools and the one list of endpoints. Everything that needs "all tools"
- * (registration, the README table, the catalog snapshot test) reads `allTools`. Everything that
+ * (registration, the README table) reads `allTools`. Everything that
  * needs "all operations" (the coverage test) reads `allEndpoints` and `notExposed`.
  *
  * A test globs `src/domains/*.ts` and fails if a domain file is missing from `domains`.

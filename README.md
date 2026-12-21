@@ -157,7 +157,7 @@ Each file in `src/domains/` owns one part of the API: its wire schemas, its endp
 1. Declare the endpoint in that file's `endpoints` object. Use `read` for a single response, `paged` for a paged list with its dialect (`SNAKE_BODY`, `CAMEL_QUERY` or `CAMEL_BODY`), or `write` for a change. The compiler checks the path parameters against the path string.
 2. Declare a tool with `readTool` or `listTool`. A list tool gets `limit` and `cursor` from `listTool`. Call `ps.read` or `ps.readPage`, and build the result with `record` or `rows`. Pass `record` the `identity` keys, which the size budget never drops. A read tool cannot call a write endpoint. A write needs `destructiveTool`, which is registered only when the operator allows it.
 3. For a new domain file, add one line to `src/domains/index.ts`.
-4. Run `npm run docs` to regenerate the tables in this README, and `UPDATE_SNAPSHOT=1 npm test` to update the tool catalog snapshot.
+4. Run `npm run docs` to regenerate the tables in this README.
 
 `npm test` then checks the rest. The coverage test requires every operation in `spec/operations.json` to be an endpoint, the auth call, or an entry in `notExposed` with a reason. The fake API in the tests rejects any request whose path, query parameter or body key the spec does not declare. When PerfectScale publishes new operations, run `npm run spec:refresh` to regenerate `spec/operations.json` from the published docs.
 
