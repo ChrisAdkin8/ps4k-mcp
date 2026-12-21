@@ -220,7 +220,7 @@
   {
     "name": "ps_list_alerts",
     "title": "List alerts",
-    "description": "Resilience, cost and waste alerts with filters and sorting. Returns the total number of matches, so limit 1 is a cheap count. Resilience alerts older than 30 days are not kept.",
+    "description": "Resilience, cost and waste alerts with filters and sorting. Returns the total number of matches, so limit 1 is a cheap count. Resilience alerts older than 30 days are not kept. For a budget alert, budget holds the name, level, threshold and current value that PerfectScale sent.",
     "arguments": [
       "filters",
       "exclude",

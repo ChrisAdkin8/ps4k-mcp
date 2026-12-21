@@ -80,6 +80,21 @@ const SORT_FIELDS = [
     'threshold',
 ] as const;
 
+/**
+ * The budget fields of a cost or waste alert. The docs type `metadata` as a bare object and name
+ * its fields only through the filter and sort fields, so each is read on its own, and the
+ * threshold and current value are passed on in whatever JSON form they arrive.
+ */
+const budgetSchema = z
+    .looseObject({
+        name: z.string().optional().catch(undefined),
+        level: z.string().optional().catch(undefined),
+        threshold: z.json().optional().catch(undefined),
+        current_value: z.json().optional().catch(undefined),
+    })
+    .optional()
+    .catch(undefined);
+
 const alertSchema = z.looseObject({
     id: z.string(),
     cluster_uid: z.string().catch(''),
@@ -92,6 +107,7 @@ const alertSchema = z.looseObject({
     alert_severity_level: z.string().catch(''),
     indicator: z.string().catch(''),
     alert_config: z.string().nullish(),
+    metadata: budgetSchema,
     acknowledge: z.looseObject({ user_name: z.string().catch('') }).nullish(),
     created_at: z.string().catch(''),
     last_seen: z.string().catch(''),
@@ -180,8 +196,9 @@ async function withClusterUids(
     return { filters: { ...filters, cluster: clusters.map((cluster) => cluster.uid) }, clusters };
 }
 
-/** Identity, where it fired, severity, status, indicator, who acknowledged it, first and last seen. Pure. */
+/** Identity, where it fired, severity, status, indicator, the budget of a budget alert, who acknowledged it, first and last seen. Pure. */
 export function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
+    const { name, level, threshold, current_value } = alert.metadata ?? {};
     return compact({
         id: alert.id,
         type: alert.alert_type,
@@ -192,6 +209,7 @@ export function alertRow(alert: z.output<typeof alertSchema>): JsonObject {
         namespace: alert.namespace,
         workload: alert.workload_type ? `${alert.workload_type}/${alert.workload_name}` : alert.workload_name,
         container: alert.container_id,
+        budget: { name, level, threshold, current_value },
         acknowledged_by: alert.acknowledge?.user_name,
         created_at: alert.created_at,
         last_seen: alert.last_seen,
@@ -203,7 +221,7 @@ const listAlerts = listTool({
     name: 'ps_list_alerts',
     title: 'List alerts',
     description:
-        'Resilience, cost and waste alerts with filters and sorting. Returns the total number of matches, so limit 1 is a cheap count. Resilience alerts older than 30 days are not kept.',
+        'Resilience, cost and waste alerts with filters and sorting. Returns the total number of matches, so limit 1 is a cheap count. Resilience alerts older than 30 days are not kept. For a budget alert, budget holds the name, level, threshold and current value that PerfectScale sent.',
     filters: z.object({
         filters: filterSetArg().optional().describe('Keep alerts matching every listed field. Within a field any value matches.'),
         exclude: filterSetArg().optional().describe('Drop alerts matching these. A field cannot appear in both filters and exclude.'),
