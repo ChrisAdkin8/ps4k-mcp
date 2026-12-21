@@ -60,6 +60,11 @@ interface EndpointBase<Path extends string, Query, Body> {
     readonly types?: { readonly query: Query; readonly body: Body };
     /** What a status means on this endpoint, where that is not what it means on every endpoint. The client applies it. */
     readonly statuses?: StatusMeanings;
+    /**
+     * `false` for a request that carries the credentials themselves. The client sends it without
+     * an access token, and never reads the body of its refusal, which may echo them.
+     */
+    readonly bearer?: false;
 }
 
 export interface ReadEndpoint<Path extends string, Query, Body, Out> extends EndpointBase<Path, Query, Body> {
@@ -104,6 +109,7 @@ export function read<Path extends string, Out, Query = undefined, Body = undefin
     readonly query?: TypeOf<Query>;
     readonly body?: TypeOf<Body>;
     readonly statuses?: StatusMeanings;
+    readonly bearer?: false;
     readonly parse: (response: UpstreamResponse) => Out;
 }): ReadEndpoint<Path, Query, Body, Out> {
     return { ...spec, effect: 'read', paging: null };

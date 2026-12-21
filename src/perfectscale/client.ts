@@ -13,7 +13,7 @@
 import * as z from 'zod/v4';
 
 import { type Policy, Secret, type Upstream } from '../config.js';
-import { type Failure, fail, failureFromUpstream, type StatusMeanings } from '../failure.js';
+import { fail, failureFromUpstream, type StatusMeanings } from '../failure.js';
 import type { Logger, Redactor } from '../log.js';
 import type { Page, PageRequest } from '../paging.js';
 import {
@@ -94,27 +94,27 @@ export interface PerfectScaleDeps {
 /** A token is replaced this long before upstream says it expires. */
 const TOKEN_MARGIN_MS = 30_000;
 
-/** Only this module calls it, so it is not among the domains' endpoints. */
+/**
+ * Only this module calls it, so it is not among the domains' endpoints. It carries the client
+ * secret and no access token. A 400 means the credentials, as a 401 does on every endpoint.
+ * Nothing it sends is an argument of the tool call, so the two statuses that blame an argument
+ * are plain failures here.
+ */
 const authEndpoint = read({
     method: 'POST',
     path: '/auth/public_auth',
+    bearer: false,
     body: shape<{ client_id: string; client_secret: string }>(),
+    statuses: {
+        400: () => ({ kind: 'credentials_rejected' }),
+        404: () => ({ kind: 'unavailable', status: 404, retryable: false }),
+        422: () => ({ kind: 'unavailable', status: 422, retryable: false }),
+    },
     parse: bodyOf(z.looseObject({ access_token: z.string().min(1), expires_in: z.number().positive().catch(3600) })),
 });
 
 /** The coverage test adds it to the domains' endpoints. */
 export const AUTH_OPERATION = operationOf(authEndpoint);
-
-/**
- * A refused auth call, judged by its status alone. Its body may echo the credentials, so it is
- * never read, and a 401 means the credentials, not a token that a refresh would replace.
- */
-function authFailure(status: number, retryInSeconds: number): Failure {
-    if (status === 400 || status === 401) return { kind: 'credentials_rejected' };
-    if (status === 403) return { kind: 'forbidden', effect: 'read' };
-    if (status === 429) return { kind: 'throttled', retryInSeconds };
-    return { kind: 'unavailable', status, retryable: status >= 500 || status === 408 };
-}
 
 /** The loose runtime view of `InputOf<E>`. The generic signatures above keep callers precise. */
 interface Input {
@@ -130,6 +130,7 @@ interface Outbound {
     readonly body: string | null;
     readonly effect: 'read' | 'write';
     readonly statuses: StatusMeanings;
+    readonly bearer: boolean;
 }
 
 interface CacheEntry {
@@ -282,21 +283,28 @@ export class PerfectScale implements PsWriter {
         const url = new URL(this.#deps.upstream.baseUrl.href.replace(/\/+$/, '') + path);
         for (const [name, value] of sortedEntries(input.query)) url.searchParams.set(name, String(value));
         const body = input.body === undefined ? null : JSON.stringify(Object.fromEntries(sortedEntries(input.body)));
-        return { operation: operationOf(endpoint), method: endpoint.method, url, body, effect: endpoint.effect, statuses: endpoint.statuses ?? {} };
+        return {
+            operation: operationOf(endpoint),
+            method: endpoint.method,
+            url,
+            body,
+            effect: endpoint.effect,
+            statuses: endpoint.statuses ?? {},
+            bearer: endpoint.bearer ?? true,
+        };
     }
 
     /**
-     * Send one request, auth included, and return its answer: a 2xx that the endpoint does not
-     * declare as a failure. A data request carries the access token and is retried once with a
-     * fresh one after a 401. A 429 is retried once when the budget reopens before the call's
-     * deadline. Any other answer fails.
+     * Send one request and return its answer: a 2xx that the endpoint does not declare as a
+     * failure. A request that carries the access token is retried once with a fresh one after a
+     * 401. A 429 is retried once when the budget reopens before the call's deadline. Any other
+     * answer fails, with the failure that `failureFromUpstream` gives its status.
      */
     async #send(outbound: Outbound, call: CallState): Promise<UpstreamResponse> {
-        const isAuth = outbound.operation === AUTH_OPERATION;
         let refreshed = false;
         let retriedAfter429 = false;
         for (;;) {
-            const token = isAuth ? null : await this.#currentToken(call);
+            const token = outbound.bearer ? await this.#currentToken(call) : null;
             const response = await this.#exchange(outbound, token === null ? {} : { authorization: `Bearer ${token.reveal()}` }, call);
             if (response.status >= 200 && response.status < 300 && outbound.statuses[response.status] === undefined) return response;
             if (response.status === 401 && token !== null && !refreshed) {
@@ -311,20 +319,18 @@ export class PerfectScale implements PsWriter {
                 retriedAfter429 = true;
                 continue;
             }
-            const retryAfterSeconds = this.budget().resets_in_s;
             fail(
-                isAuth
-                    ? authFailure(response.status, retryAfterSeconds)
-                    : failureFromUpstream(
-                          {
-                              effect: outbound.effect,
-                              status: response.status,
-                              body: response.body,
-                              retryAfterSeconds: response.status === 429 ? retryAfterSeconds : null,
-                              statuses: outbound.statuses,
-                          },
-                          this.#deps.redactor.scrub,
-                      ),
+                failureFromUpstream(
+                    {
+                        effect: outbound.effect,
+                        status: response.status,
+                        // A request without the access token carried the credentials. Its refusal may echo them, so its body is not read.
+                        body: outbound.bearer ? response.body : null,
+                        retryAfterSeconds: response.status === 429 ? this.budget().resets_in_s : null,
+                        statuses: outbound.statuses,
+                    },
+                    this.#deps.redactor.scrub,
+                ),
             );
         }
     }
