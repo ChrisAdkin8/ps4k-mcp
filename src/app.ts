@@ -22,9 +22,9 @@ export const SERVER_INFO = { name: 'perfectscale', version: '0.1.0' } as const;
 
 /**
  * Sent once per session. States the three conventions and the budget, so tool descriptions do not repeat them.
- * A repeated call is "normally" free and not always: one of its responses can have left the
- * cache, and a new access token costs a request. `next_cursor` costs a request when it leads to
- * the next page of a list that PerfectScale pages.
+ * A repeated call is only "normally" free, because one of its responses can have left the cache
+ * and a new access token costs a request. `next_cursor` costs a request when it leads to the
+ * next page of a list that PerfectScale pages.
  */
 export function instructionsFor(policy: Pick<Policy, 'cacheTtlMs'>): string {
     return [

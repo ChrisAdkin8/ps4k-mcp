@@ -18,8 +18,9 @@
  *
  * Requests in flight. A request is in flight from its admission until its answer, or its failure,
  * is observed. The gateway may not have counted it yet when it wrote the answer that arrives
- * first. `remaining` therefore always has the requests in flight subtracted: admission subtracts
- * one, and a count taken from the gateway subtracts all of them.
+ * first. So admission subtracts one from `remaining`, and a count taken from the gateway
+ * subtracts every request in flight. A window that opens here, without word from the gateway,
+ * starts full, because the requests still in flight were sent in the window before it.
  *
  * A 429 closes the budget until the time the gateway names, or for 60 s when it names none.
  */
