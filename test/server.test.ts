@@ -254,6 +254,40 @@ test('a 408 on the auth call is described as a 408 on a data call is, as worth o
     await h.close();
 });
 
+test('a refused auth call is described by its status alone, and its body is neither quoted nor believed', async () => {
+    const REFUSED =
+        'PerfectScale refused the API credentials this server is configured with. The operator must fix PERFECTSCALE_CLIENT_ID and PERFECTSCALE_CLIENT_SECRET. Retrying will not help.';
+    const DENIED =
+        'PerfectScale denied access (403). The tenant licence may lack the Public API (an EXPERT package feature), or the API token role is too low. Tell the user, retrying will not help.';
+    const NO_RETRY = 'Retrying the same call is unlikely to help.';
+    const ONE_RETRY = 'One retry later may succeed, and it costs one API request.';
+    const cases: readonly (readonly [number, string])[] = [
+        [400, REFUSED],
+        [401, REFUSED],
+        [403, DENIED],
+        [404, `PerfectScale failed with HTTP 404. ${NO_RETRY}`],
+        [409, `PerfectScale failed with HTTP 409. ${NO_RETRY}`],
+        [422, `PerfectScale failed with HTTP 422. ${NO_RETRY}`],
+        [500, `PerfectScale failed with HTTP 500. ${ONE_RETRY}`],
+        [503, `PerfectScale failed with HTTP 503. ${ONE_RETRY}`],
+    ];
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    for (const [status, text] of cases) {
+        // A data call would quote this detail, and would take this flag over the status. The flag says the opposite of what the status means.
+        const body = { type: 'about:blank', title: 'Refused', status, code: 'refused_code', retryable: status < 500, detail: 'refused-detail' };
+        h.fake.failNext('POST /auth/public_auth', { status, body });
+        const result = await h.call('ps_list_clusters');
+        assert.deepEqual([result.isError, result.text], [true, text], `auth ${status}`);
+    }
+    assert.deepEqual(
+        h.fake.requests.map((request) => [request.operation, request.authorization]),
+        cases.map(() => ['POST /auth/public_auth', null]),
+    );
+    assert.equal(/refused-detail|refused_code/.test(h.logLines.join('')), false, 'no log line carries the body of a refused auth call');
+    await h.close();
+});
+
 test('a response whose body fails after the headers is a retryable failure, not a crash, and is not cached', async () => {
     const h = await connect();
     h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 3, cost: 1, waste: 2 } } });

@@ -164,6 +164,46 @@ test('ps_list_unevictable_mutes lists who muted what', async () => {
     await h.close();
 });
 
+test('one pod of a snapshot still processing (202) says so and is not cached', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.respond(POD, pod('p1', '1', 'strict_affinity'));
+    h.fake.failNext(POD, { status: 202, body: { status: 'processing' } });
+    const pending = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });
+    assert.deepEqual(
+        [pending.isError, pending.text],
+        [true, 'PerfectScale is still processing the unevictable-pods snapshot. Try again in about a minute. Each retry costs one API request.'],
+    );
+    const ready = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });
+    assert.equal(ready.json?.name, 'pod-p1');
+    assert.equal(h.fake.count(POD), 2);
+    await h.close();
+});
+
+test('on the list of muted workloads a 422 is a rejected request and a 202 is an answer, read and not cached', async () => {
+    const MUTES = 'GET /clusters/{clusterUid}/unevictable-muted-workloads';
+    const muted = { id: 'payments-Deployment-api', namespace: 'payments', workloadName: 'api', createdBy: 'ops@example.com', createTime: '2026-10-01T00:00:00Z' };
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed(MUTES, [muted]);
+
+    h.fake.failNext(MUTES, { status: 422, body: { message: 'processing failed' } });
+    const rejected = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
+    assert.deepEqual(
+        [rejected.isError, rejected.text],
+        [true, 'PerfectScale rejected the request (422): processing failed. Correct the arguments and call ps_list_unevictable_mutes again.'],
+    );
+
+    h.fake.failNext(MUTES, { status: 202, body: { data: [{ ...muted, id: 'answered-with-202' }], meta: {} } });
+    const accepted = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
+    assert.deepEqual((accepted.json?.muted_workloads as { workload_id: string }[]).map((row) => row.workload_id), ['answered-with-202']);
+
+    const next = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
+    assert.deepEqual((next.json?.muted_workloads as { workload_id: string }[]).map((row) => row.workload_id), ['payments-Deployment-api']);
+    assert.equal(h.fake.count(MUTES), 3);
+    await h.close();
+});
+
 test('filterExpression writes the documented example and nothing for no filters', () => {
     assert.equal(filterExpression({ namespace: ['payments'], min_blocked_cost_hourly: 10 }), 'namespace:payments|blockedCostHourly:gte:10');
     assert.equal(filterExpression({}), undefined);
