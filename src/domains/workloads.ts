@@ -49,7 +49,8 @@ const AUTOMATION = [
 
 /*
  * Wire schemas. This file owns its own `indicator` shape. The documented fragments name the
- * severity `severityLevel` here and `severity` elsewhere, so both are read.
+ * severity `severityLevel` here and `severity` elsewhere, so both are read. A severity that is
+ * absent under both names is `null`, never 0, which is a real value meaning "no issue".
  */
 
 const indicatorSchema = z
@@ -59,7 +60,7 @@ const indicatorSchema = z
         severityLevel: z.number().optional().catch(undefined),
         severity: z.number().optional().catch(undefined),
     })
-    .transform(({ name, type, severityLevel, severity }) => ({ name, type, severity: severityLevel ?? severity ?? 0 }));
+    .transform(({ name, type, severityLevel, severity }) => ({ name, type, severity: severityLevel ?? severity ?? null }));
 
 export type Indicator = z.output<typeof indicatorSchema>;
 
@@ -171,12 +172,12 @@ const workloadSchema = z
 
 export type Workload = z.output<typeof workloadSchema>;
 
-/** Workload-level and container-level indicators by name, at the highest severity seen. */
+/** Workload-level and container-level indicators by name, at the highest severity seen. A known severity wins over an unknown one. */
 function mergeIndicators(own: readonly Indicator[], containers: readonly Container[]): readonly Indicator[] {
     const byName = new Map<string, Indicator>();
     for (const indicator of [...own, ...containers.flatMap((container) => container.indicators)]) {
         const known = byName.get(indicator.name);
-        if (known === undefined || indicator.severity > known.severity) byName.set(indicator.name, indicator);
+        if (known === undefined || (indicator.severity ?? -1) > (known.severity ?? -1)) byName.set(indicator.name, indicator);
     }
     return [...byName.values()];
 }
@@ -212,6 +213,9 @@ const REQUIRED_COSTS = [
     ['wasted', '$.data[*].costAnalysis.past30Days.wastedCost'],
 ] as const;
 
+/** Reported when no indicator of a snapshot has a severity, which is the sign that upstream renamed the field. */
+const SEVERITY_PATH = '$.data[*].indicators[*].severityLevel';
+
 export function parseSnapshot(response: UpstreamResponse): WorkloadSnapshot {
     const { items, dropped } = parseWire(snapshotSchema, response.body).data;
     const list: Workload[] = [];
@@ -228,6 +232,8 @@ export function parseSnapshot(response: UpstreamResponse): WorkloadSnapshot {
     for (const [field, where] of REQUIRED_COSTS) {
         if (list.length > 0 && list.every((workload) => workload.cost[field] === null)) throw new WireMismatch(where);
     }
+    const indicators = list.flatMap((workload) => workload.indicators);
+    if (indicators.length > 0 && indicators.every((indicator) => indicator.severity === null)) throw new WireMismatch(SEVERITY_PATH);
     return { list, byId, ephemeral, malformed: dropped };
 }
 
@@ -262,14 +268,14 @@ const filterArgs = {
         .min(1)
         .max(3)
         .default(1)
-        .describe('Lowest indicator severity that counts for issue and indicator. 1 low, 3 critical.'),
+        .describe('Lowest indicator severity that counts for issue and indicator. 1 low, 3 critical. An indicator sent without a severity counts at 1 only.'),
     indicator: z.array(z.enum(INDICATORS)).optional().describe('Keep workloads showing any of these indicators.'),
     automation: z.array(z.enum(AUTOMATION)).optional().describe('Keep workloads in any of these automation states.'),
     labels: z.record(z.string(), z.string()).optional().describe('Keep workloads carrying all of these Kubernetes labels.'),
 };
 
 const MISSING_FIGURES =
-    'A figure PerfectScale did not send is left out, never shown as 0. The result then carries missing, the number of matched workloads without each figure. Totals leave those out and they rank last.';
+    'A figure PerfectScale did not send is left out, never shown as 0. The result then carries missing, the number of matched workloads without each figure. Totals leave those out and they rank last. missing.indicator_severity counts the matched workloads with an indicator sent without a severity.';
 
 const LABEL_KEY_FORMS =
     'A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.';
@@ -347,12 +353,24 @@ function requireLabelKeys(list: readonly Workload[], keys: readonly string[]): v
     fail({ kind: 'usage', message: `${head} ${hint}` });
 }
 
-function hasIssue(workload: Workload, type: string, minSeverity: number): boolean {
-    return workload.indicators.some((indicator) => indicator.type === type && indicator.severity >= minSeverity);
+/**
+ * Whether an indicator counts at `minSeverity`. Severity 0 means "no issue" and never counts. An
+ * unknown severity counts at 1, where every listed issue counts, and not above, where it cannot
+ * be shown to reach the level asked for.
+ */
+function reaches(indicator: Indicator, minSeverity: number): boolean {
+    return indicator.severity === null ? minSeverity <= 1 : indicator.severity >= minSeverity;
 }
 
-function maxSeverity(workload: Workload, type: string): number {
-    return workload.indicators.reduce((max, indicator) => (indicator.type === type ? Math.max(max, indicator.severity) : max), 0);
+function hasIssue(workload: Workload, type: string, minSeverity: number): boolean {
+    return workload.indicators.some((indicator) => indicator.type === type && reaches(indicator, minSeverity));
+}
+
+/** The highest known severity of `type`, 0 without such an indicator, and `null` when every one of them lacks a severity. */
+function maxSeverity(workload: Workload, type: string): number | null {
+    const severities = workload.indicators.filter((indicator) => indicator.type === type).map((indicator) => indicator.severity);
+    const known = severities.filter((severity) => severity !== null);
+    return known.length === 0 && severities.length > 0 ? null : Math.max(0, ...known);
 }
 
 export function matchWorkloads(list: readonly Workload[], filter: WorkloadFilter): readonly Workload[] {
@@ -368,7 +386,7 @@ export function matchWorkloads(list: readonly Workload[], filter: WorkloadFilter
             (types === null || types.has(workload.type.toLowerCase())) &&
             (needle === undefined || workload.name.toLowerCase().includes(needle)) &&
             (filter.issue === undefined || hasIssue(workload, filter.issue, filter.min_severity)) &&
-            (indicators === null || workload.indicators.some((indicator) => indicators.has(indicator.name) && indicator.severity >= filter.min_severity)) &&
+            (indicators === null || workload.indicators.some((indicator) => indicators.has(indicator.name) && reaches(indicator, filter.min_severity))) &&
             (automation === null || automation.has(workload.automation)) &&
             labels.every(([key, value]) => labelValue(workload, key) === value),
     );
@@ -409,7 +427,7 @@ export function rankWorkloads(list: readonly Workload[], metric: WorkloadMetric,
         metric === 'name'
             ? (a: Workload, b: Workload) => sign * a.name.localeCompare(b.name)
             : metric === 'risk'
-              ? (a: Workload, b: Workload) => sign * (maxSeverity(a, 'risk') - maxSeverity(b, 'risk')) || compareFigures(a.cost.total, b.cost.total, sign)
+              ? (a: Workload, b: Workload) => compareFigures(maxSeverity(a, 'risk'), maxSeverity(b, 'risk'), sign) || compareFigures(a.cost.total, b.cost.total, sign)
               : (a: Workload, b: Workload) => compareFigures(metricOf(a, metric), metricOf(b, metric), sign);
     return [...list].sort((a, b) => primary(a, b) || byId(a, b));
 }
@@ -428,8 +446,9 @@ export function totalWorkloads(list: readonly Workload[]): WorkloadTotals {
 }
 
 /**
- * How many workloads of `list` lack each money figure, keyed as rows and totals name it.
- * `undefined` when every figure is present, so complete data adds nothing to a result.
+ * How many workloads of `list` lack each money figure, keyed as rows and totals name it, and how
+ * many carry an indicator without a severity. `undefined` when every figure is present, so
+ * complete data adds nothing to a result.
  */
 function missingFigures(list: readonly Workload[]): JsonObject | undefined {
     const lacking = (metric: MoneyMetric): number | undefined => list.filter((workload) => metricOf(workload, metric) === null).length || undefined;
@@ -438,6 +457,7 @@ function missingFigures(list: readonly Workload[]): JsonObject | undefined {
         wasted_30d: lacking('wasted_cost'),
         potential_savings_30d: lacking('potential_savings'),
         cost_increase_30d: lacking('cost_increase'),
+        indicator_severity: list.filter((workload) => workload.indicators.some((indicator) => indicator.severity === null)).length || undefined,
     };
     return Object.values(missing).some((count) => count !== undefined) ? missing : undefined;
 }
@@ -460,7 +480,7 @@ function groupKeys(workload: Workload, groupBy: GroupBy): readonly string[] {
         case 'automation':
             return [workload.automation || NONE];
         case 'indicator': {
-            const names = workload.indicators.filter((indicator) => indicator.severity > 0).map((indicator) => indicator.name);
+            const names = workload.indicators.filter((indicator) => reaches(indicator, 1)).map((indicator) => indicator.name);
             return names.length === 0 ? [NONE] : names;
         }
         case 'label':
@@ -515,8 +535,11 @@ export function groupWorkloads(
     return groups.sort(compareBy(primary, direction, (a, b) => (a.group.key < b.group.key ? -1 : a.group.key > b.group.key ? 1 : 0))).map((entry) => entry.group);
 }
 
+/** `Name:severity`, or the name alone when PerfectScale sent no severity. */
 function issueList(workload: Workload, type: string): readonly string[] {
-    return workload.indicators.filter((indicator) => indicator.type === type && indicator.severity > 0).map((indicator) => `${indicator.name}:${indicator.severity}`);
+    return workload.indicators
+        .filter((indicator) => indicator.type === type && reaches(indicator, 1))
+        .map((indicator) => (indicator.severity === null ? indicator.name : `${indicator.name}:${indicator.severity}`));
 }
 
 /** The default row: identity, replicas, three 30-day money figures, indicators as `Name:severity`, automation, policy. About 60 tokens. */
@@ -571,7 +594,7 @@ export function recommendationRow(workload: Workload): JsonObject {
 }
 
 function indicatorText(indicator: Indicator): string {
-    return `${indicator.name}:${indicator.type}:${indicator.severity}`;
+    return indicator.severity === null ? `${indicator.name}:${indicator.type}` : `${indicator.name}:${indicator.type}:${indicator.severity}`;
 }
 
 /** Everything, for `ps_get_workload`: containers with usage percentiles, both cost windows, and the labels exactly as received. */
@@ -649,7 +672,7 @@ const listWorkloads = listTool({
     name: 'ps_list_workloads',
     title: 'List workloads',
     description:
-        `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
+        `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical, or Name alone when PerfectScale sent no severity. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         ...filterArgs,

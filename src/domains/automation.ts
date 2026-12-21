@@ -9,10 +9,13 @@ import { measurement, paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/e
 import { listTool, rows, type Tool } from '../tooling/tool.js';
 import { scopeClusters, unresolvedClusters } from './clusters.js';
 
-/** This file's own indicator shape (`severity`). The workloads file has a different one (`severityLevel`). */
+/**
+ * This file's own indicator shape (`severity`). The workloads file has a different one
+ * (`severityLevel`). A severity absent under both names is `null`, never 0.
+ */
 const indicatorSchema = z
     .looseObject({ name: z.string(), type: z.string().catch(''), severity: z.number().optional().catch(undefined), severityLevel: z.number().optional().catch(undefined) })
-    .transform(({ name, type, severity, severityLevel }) => ({ name, type, severity: severity ?? severityLevel ?? 0 }));
+    .transform(({ name, type, severity, severityLevel }) => ({ name, type, severity: severity ?? severityLevel ?? null }));
 
 const numbers = z.record(z.string(), measurement).catch({});
 
@@ -62,7 +65,7 @@ export function eventRow(entry: z.output<typeof entrySchema>): JsonObject {
         cpu_limit: change(cpu.cpuCoresLimits, cpu.recommendCpuCoresLimits),
         mem_request_mib: change(memory.memMiBRequest, memory.recommendMemMiBRequest),
         mem_limit_mib: change(memory.memMiBLimits, memory.recommendMemMiBLimits),
-        addressed: entry.workload_indicators.map((indicator) => `${indicator.name}:${indicator.severity}`),
+        addressed: entry.workload_indicators.map((indicator) => (indicator.severity === null ? indicator.name : `${indicator.name}:${indicator.severity}`)),
     });
 }
 
