@@ -14,7 +14,7 @@ PerfectScale allows 10 API requests per minute per token. Give this server its o
 
 ## 2. Run locally over stdio
 
-Build the server once. It needs Node.js 20 or later.
+Build the server once. It needs Node.js 22 or later.
 
 ```sh
 git clone <this repository> ps4k-mcp
