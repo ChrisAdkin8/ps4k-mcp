@@ -91,7 +91,8 @@ export interface Listening {
 }
 
 export function listen(exposure: HttpExposure, handler: HttpHandler, log: Logger): Promise<Listening> {
-    const server = createServer((request, response) => void toNodeHandler(handler)(request, response));
+    const handle = toNodeHandler(handler);
+    const server = createServer((request, response) => void handle(request, response));
     return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(exposure.port, exposure.host, () => {
