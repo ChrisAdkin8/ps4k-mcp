@@ -15,25 +15,36 @@ import type { JsonValue } from './json.js';
  */
 export interface Redactor {
     add(secret: Secret): void;
+    /** Forget a secret that was added and can no longer do harm, so the needles do not grow with every access token. */
+    remove(secret: Secret): void;
     scrub(text: string): string;
 }
 
+/** The value as it is, inside a JSON string (where quotes and backslashes are escaped), and percent-encoded. */
+function needlesOf(secret: Secret): readonly string[] {
+    const raw = secret.reveal();
+    return raw === '' ? [] : [raw, JSON.stringify(raw).slice(1, -1), encodeURIComponent(raw)];
+}
+
 export function createRedactor(initial: readonly Secret[]): Redactor {
-    const needles = new Set<string>();
+    // Counted, so that removing one of two secrets with the same value keeps the other one redacted.
+    const needles = new Map<string, number>();
     const add = (secret: Secret): void => {
-        const raw = secret.reveal();
-        if (raw === '') return;
-        needles.add(raw);
-        // The same value inside a JSON string, where quotes and backslashes are escaped.
-        needles.add(JSON.stringify(raw).slice(1, -1));
-        needles.add(encodeURIComponent(raw));
+        for (const needle of needlesOf(secret)) needles.set(needle, (needles.get(needle) ?? 0) + 1);
     };
     for (const secret of initial) add(secret);
     return {
         add,
+        remove(secret) {
+            for (const needle of needlesOf(secret)) {
+                const held = needles.get(needle) ?? 0;
+                if (held <= 1) needles.delete(needle);
+                else needles.set(needle, held - 1);
+            }
+        },
         scrub(text) {
             let out = text;
-            for (const needle of needles) out = out.split(needle).join('[redacted]');
+            for (const needle of needles.keys()) out = out.split(needle).join('[redacted]');
             return out;
         },
     };

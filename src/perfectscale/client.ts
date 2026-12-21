@@ -146,6 +146,11 @@ export class PerfectScale implements PsWriter {
     readonly #cache = new Map<string, CacheEntry>();
     #budget: Budget;
     #token: TokenState = { kind: 'none' };
+    /**
+     * Tokens that were replaced and have not expired. A request sent with one can still be
+     * answered, and the answer can echo it, so the redactor keeps it until it has expired.
+     */
+    #replaced: { readonly token: Secret; readonly expiresAtMs: number }[] = [];
 
     constructor(deps: PerfectScaleDeps) {
         this.#deps = deps;
@@ -268,7 +273,10 @@ export class PerfectScale implements PsWriter {
             if (response.status >= 200 && response.status < 300) return response;
             if (response.status === 401 && !refreshed) {
                 refreshed = true;
-                if (this.#token.kind === 'ready' && this.#token.token === token) this.#token = { kind: 'none' };
+                if (this.#token.kind === 'ready' && this.#token.token === token) {
+                    this.#replaced.push(this.#token);
+                    this.#token = { kind: 'none' };
+                }
                 continue;
             }
             if (response.status === 429 && !retriedAfter429 && this.#reopensBy(call.waitUntilMs)) {
@@ -359,6 +367,7 @@ export class PerfectScale implements PsWriter {
         const state = this.#token;
         if (state.kind === 'ready' && this.#deps.clock.now() < state.expiresAtMs - TOKEN_MARGIN_MS) return Promise.resolve(state.token);
         if (state.kind === 'pending') return state.promise;
+        if (state.kind === 'ready') this.#replaced.push(state);
         const promise = this.#authenticate(call).then(
             (issued) => {
                 this.#token = { kind: 'ready', ...issued };
@@ -394,8 +403,11 @@ export class PerfectScale implements PsWriter {
                     throw error;
                 }
                 const token = new Secret(parsed.access_token);
+                const now = this.#deps.clock.now();
                 this.#deps.redactor.add(token);
-                return { token, expiresAtMs: this.#deps.clock.now() + parsed.expires_in * 1000 };
+                for (const old of this.#replaced) if (now >= old.expiresAtMs) this.#deps.redactor.remove(old.token);
+                this.#replaced = this.#replaced.filter((old) => now < old.expiresAtMs);
+                return { token, expiresAtMs: now + parsed.expires_in * 1000 };
             }
             // The body of a refused auth call is discarded unread: it may echo what was sent.
             if (response.status === 400 || response.status === 401) fail({ kind: 'credentials_rejected' });

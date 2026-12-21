@@ -13,6 +13,19 @@ test('the redactor removes every known secret, including ones added later and JS
     );
 });
 
+test('a removed secret is no longer redacted in any form, and a second secret with the same value keeps it redacted', () => {
+    const redactor = createRedactor([new Secret('client-secret')]);
+    const token = new Secret('token "one"');
+    redactor.add(token);
+    redactor.add(new Secret('token "one"'));
+    const text = 'client-secret | token "one" | token \\"one\\" | token%20%22one%22';
+    assert.equal(redactor.scrub(text), '[redacted] | [redacted] | [redacted] | [redacted]');
+    redactor.remove(token);
+    assert.equal(redactor.scrub(text), '[redacted] | [redacted] | [redacted] | [redacted]');
+    redactor.remove(token);
+    assert.equal(redactor.scrub(text), `[redacted] | token "one" | token \\"one\\" | token%20%22one%22`);
+});
+
 test('the logger writes one scrubbed JSON line per event', () => {
     const lines: string[] = [];
     const log = createLogger((line) => lines.push(line), createRedactor([new Secret('pw-9')]));
