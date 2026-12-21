@@ -166,5 +166,19 @@
     "required": [
       "cluster"
     ]
+  },
+  {
+    "name": "ps_list_automation_events",
+    "title": "List automation events",
+    "description": "Audit log of what PerfectScale automation did (in-place resizes, evictions, pod recreation) in the last 30 days, with the resource change of each action.",
+    "arguments": [
+      "from",
+      "to",
+      "cluster",
+      "namespace",
+      "limit",
+      "cursor"
+    ],
+    "required": []
   }
 ]

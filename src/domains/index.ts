@@ -8,6 +8,7 @@
 import type { Config } from '../config.js';
 import type { AnyEndpoint } from '../perfectscale/endpoint.js';
 import type { Tool } from '../tooling/tool.js';
+import * as automation from './automation.js';
 import * as clusters from './clusters.js';
 import * as nodeGroups from './node-groups.js';
 import * as unevictable from './unevictable.js';
@@ -19,7 +20,7 @@ interface Domain {
 }
 
 /** Order is the order of `tools/list` and of the README table. */
-const domains: readonly Domain[] = [clusters, workloads, nodeGroups, unevictable];
+const domains: readonly Domain[] = [clusters, workloads, nodeGroups, unevictable, automation];
 
 export const allTools: readonly Tool[] = domains.flatMap((domain) => domain.tools);
 
