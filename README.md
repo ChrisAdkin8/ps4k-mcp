@@ -132,7 +132,7 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 
 Three conventions hold for every tool:
 
-- `cluster` takes a cluster name or UID. The server resolves both from the cached cluster list, trying the UID first and the name second.
+- `cluster` takes a cluster name or UID. The server resolves both from the cached cluster list, trying the UID first and the name second. A tool that reads one cluster, such as `ps_list_workloads`, refuses a reference the list does not know. The realized savings tools, the alert filters and the automation events send such a reference as a UID and name it under `unresolved_clusters`, so a deleted cluster that realized savings still reports can be queried.
 - Every list tool takes `limit` and `cursor`. A result that has more rows carries `next_cursor`. Pass it as `cursor` and keep every other argument unchanged.
 - Every result is one compact JSON document. It ends with `meta.as_of` (when the data was fetched) and `meta.api_budget` (requests left this minute, and seconds until the window resets).
 

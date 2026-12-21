@@ -9,7 +9,7 @@ import { fail } from '../failure.js';
 import { type JsonObject, round } from '../json.js';
 import { CAMEL_BODY, dataOf, measurement, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
-import { resolveCluster, resolveClusters } from './clusters.js';
+import { scopeCluster, scopeClusters, unresolvedClusters } from './clusters.js';
 
 const optionalMoney = money.nullish().catch(null);
 const hoursSchema = z.looseObject({ absolute: measurement, pct: measurement }).nullish().catch(null);
@@ -205,7 +205,7 @@ const summary = readTool({
     async run(args, { ps, now }) {
         const range = resolveRange(args, now());
         const requested = scopeOf({ clusterUid: args.cluster, namespace: args.namespace, workload_id: args.workload_id });
-        const cluster = requested.level === 'tenant' ? undefined : await resolveCluster(ps, requested.clusterUid);
+        const cluster = requested.level === 'tenant' ? undefined : await scopeCluster(ps, requested.clusterUid);
         const scope: SavingsScope = requested.level === 'tenant' || cluster === undefined ? requested : { ...requested, clusterUid: cluster.uid };
         const fetched = await (() => {
             switch (scope.level) {
@@ -227,6 +227,7 @@ const summary = readTool({
         return record(
             {
                 scope: { level: scope.level, cluster, namespace: args.namespace, workload_id: args.workload_id },
+                ...unresolvedClusters(cluster === undefined ? [] : [cluster]),
                 range: rangeHead(range),
                 total_cost: summary.totalCost,
                 baseline_cost: summary.baselineCost,
@@ -282,34 +283,37 @@ const breakdown = listTool({
         switch (args.group_by) {
             case 'cluster': {
                 if (args.namespace !== undefined) misplaced('namespace', 'namespace or workload');
-                const only = args.only === undefined ? undefined : (await resolveClusters(ps, args.only)).map((cluster) => cluster.uid);
-                const filter = only === undefined && args.pricing_source === undefined ? undefined : { clusterIds: only, pricingSource: args.pricing_source };
+                const only = args.only === undefined ? undefined : await scopeClusters(ps, args.only);
+                const filter =
+                    only === undefined && args.pricing_source === undefined
+                        ? undefined
+                        : { clusterIds: only?.map((cluster) => cluster.uid), pricingSource: args.pricing_source };
                 const fetched = await ps.readPage(endpoints.clustersTable, { body: { ...range, sortBy: metric ?? 'name', sortOrder, filter } }, page);
-                return rows({ head, key: 'rows', fetched, row: savingsRow });
+                return rows({ head: { ...head, ...unresolvedClusters(only ?? []) }, key: 'rows', fetched, row: savingsRow });
             }
             case 'namespace': {
                 if (args.cluster === undefined) return fail({ kind: 'usage', message: 'group_by namespace needs cluster.' });
-                const cluster = await resolveCluster(ps, args.cluster);
+                const cluster = await scopeCluster(ps, args.cluster);
                 const filter = args.only === undefined ? undefined : { namespace: args.only };
                 const fetched = await ps.readPage(
                     endpoints.namespacesTable,
                     { body: { ...range, clusterUid: cluster.uid, sortBy: metric ?? 'namespace', sortOrder, filter } },
                     page,
                 );
-                return rows({ head: { ...head, cluster }, key: 'rows', fetched, row: savingsRow });
+                return rows({ head: { ...head, cluster, ...unresolvedClusters([cluster]) }, key: 'rows', fetched, row: savingsRow });
             }
             case 'workload': {
                 if (args.cluster === undefined || args.namespace === undefined) {
                     return fail({ kind: 'usage', message: 'group_by workload needs cluster and namespace.' });
                 }
-                const cluster = await resolveCluster(ps, args.cluster);
+                const cluster = await scopeCluster(ps, args.cluster);
                 const filter = args.only === undefined && args.workload_type === undefined ? undefined : { name: args.only, type: args.workload_type };
                 const fetched = await ps.readPage(
                     endpoints.workloadsTable,
                     { body: { ...range, clusterUid: cluster.uid, namespace: args.namespace, sortBy: metric ?? 'name', sortOrder, filter } },
                     page,
                 );
-                return rows({ head: { ...head, cluster, namespace: args.namespace }, key: 'rows', fetched, row: savingsRow });
+                return rows({ head: { ...head, cluster, ...unresolvedClusters([cluster]), namespace: args.namespace }, key: 'rows', fetched, row: savingsRow });
             }
         }
     },

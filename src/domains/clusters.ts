@@ -5,6 +5,7 @@
 import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
+import type { JsonObject } from '../json.js';
 import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, lenientArray, measurement, noBody, read, shape, write } from '../perfectscale/endpoint.js';
@@ -54,15 +55,16 @@ function knownClusters(clusters: readonly Cluster[]): string {
 
 /**
  * A UID match wins over a name match. UIDs have no documented shape (the docs' example is
- * `stable-us-1-simulator`), so only the list can tell a UID from a name.
+ * `stable-us-1-simulator`), so only the list can tell a UID from a name. `null` when the list
+ * knows the reference neither as a UID nor as a name.
  */
-function matchCluster(clusters: readonly Cluster[], ref: string): ClusterRef {
+function findCluster(clusters: readonly Cluster[], ref: string): ClusterRef | null {
     const byUid = clusters.find((cluster) => cluster.uid === ref);
     if (byUid !== undefined) return { uid: byUid.uid, name: byUid.name };
     const exact = clusters.filter((cluster) => cluster.name === ref);
     const matches = exact.length > 0 ? exact : clusters.filter((cluster) => cluster.name.toLowerCase() === ref.toLowerCase());
     const [only, ...others] = matches;
-    if (only === undefined) return fail({ kind: 'not_found', what: `PerfectScale has no cluster with name or UID "${ref}"`, hint: knownClusters(clusters) });
+    if (only === undefined) return null;
     if (others.length > 0) {
         return fail({
             kind: 'usage',
@@ -72,16 +74,38 @@ function matchCluster(clusters: readonly Cluster[], ref: string): ClusterRef {
     return { uid: only.uid, name: only.name };
 }
 
-/** Turn what the model passed into a cluster UID, matched against the cached cluster list. */
+/**
+ * For a tool that addresses the cluster in the URL path. The reference must be a live cluster,
+ * so a misspelled name is refused here with the known clusters, before any request.
+ */
 export async function resolveCluster(ps: PsReader, ref: string): Promise<ClusterRef> {
     const { value } = await ps.read(endpoints.listClusters, {});
-    return matchCluster(value, ref);
+    return findCluster(value, ref) ?? fail({ kind: 'not_found', what: `PerfectScale has no cluster with name or UID "${ref}"`, hint: knownClusters(value) });
 }
 
-/** Same rule for the tools that filter by several clusters (alerts, automation events). One cluster-list read. */
-export async function resolveClusters(ps: PsReader, refs: readonly string[]): Promise<readonly ClusterRef[]> {
+/** A cluster reference in a request body: the live cluster it names, or the reference itself as a UID when the list does not know it. */
+export type ScopedCluster = ClusterRef | { readonly uid: string; readonly name?: undefined };
+
+/**
+ * For a tool that sends the cluster as a filter or scope in a request body. A reference the
+ * live list does not know is sent unchanged as a UID and PerfectScale answers for it, because
+ * realized savings still reports clusters that were deleted and are no longer listed.
+ */
+export async function scopeCluster(ps: PsReader, ref: string): Promise<ScopedCluster> {
     const { value } = await ps.read(endpoints.listClusters, {});
-    return refs.map((ref) => matchCluster(value, ref));
+    return findCluster(value, ref) ?? { uid: ref };
+}
+
+/** `scopeCluster` for several references. One cluster-list read. */
+export async function scopeClusters(ps: PsReader, refs: readonly string[]): Promise<readonly ScopedCluster[]> {
+    const { value } = await ps.read(endpoints.listClusters, {});
+    return refs.map((ref) => findCluster(value, ref) ?? { uid: ref });
+}
+
+/** Spread into a result head. Tells the model which references matched no live cluster and were sent as UIDs. */
+export function unresolvedClusters(scoped: readonly ScopedCluster[]): JsonObject {
+    const unresolved = scoped.filter((cluster) => cluster.name === undefined).map((cluster) => cluster.uid);
+    return unresolved.length === 0 ? {} : { unresolved_clusters: unresolved };
 }
 
 const listClusters = listTool({

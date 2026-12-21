@@ -9,7 +9,7 @@ import { paginate } from '../paging.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
-import { resolveClusters } from './clusters.js';
+import { type ScopedCluster, scopeClusters, unresolvedClusters } from './clusters.js';
 
 /**
  * Filter fields as the model names them. The argument schema and the `field` enum of
@@ -170,11 +170,14 @@ export function toWireFilters(filters: Readonly<Record<string, unknown>> | undef
     return Object.keys(wire).length === 0 ? undefined : (wire as WireFilterSet);
 }
 
-/** Replace cluster names in a filter set by UIDs. One cluster-list read at most. */
-async function withClusterUids(ps: PsReader, filters: FilterSet | undefined): Promise<FilterSet | undefined> {
-    if (filters?.cluster === undefined) return filters;
-    const clusters = await resolveClusters(ps, filters.cluster);
-    return { ...filters, cluster: clusters.map((cluster) => cluster.uid) };
+/** Replace cluster names in a filter set by UIDs. One cluster-list read at most. `clusters` is what the references matched, for the result head. */
+async function withClusterUids(
+    ps: PsReader,
+    filters: FilterSet | undefined,
+): Promise<{ readonly filters: FilterSet | undefined; readonly clusters: readonly ScopedCluster[] }> {
+    if (filters?.cluster === undefined) return { filters, clusters: [] };
+    const clusters = await scopeClusters(ps, filters.cluster);
+    return { filters: { ...filters, cluster: clusters.map((cluster) => cluster.uid) }, clusters };
 }
 
 /** Identity, where it fired, severity, status, indicator, who acknowledged it, first and last seen. Pure. */
@@ -215,18 +218,25 @@ const listAlerts = listTool({
         if (both.length > 0) {
             return fail({ kind: 'usage', message: `${both.join(', ')} appears in both filters and exclude. Keep each field in one of them.` });
         }
+        const kept = await withClusterUids(ps, included);
+        const dropped = await withClusterUids(ps, excluded);
         const fetched = await ps.readPage(
             endpoints.listAlerts,
             {
                 body: {
-                    filters: toWireFilters(await withClusterUids(ps, included)),
-                    excluded_filters: toWireFilters(await withClusterUids(ps, excluded)),
+                    filters: toWireFilters(kept.filters),
+                    excluded_filters: toWireFilters(dropped.filters),
                     sort: { by: args.sort_by, direction: args.order },
                 },
             },
             page,
         );
-        return rows({ head: { sort: `${args.sort_by} ${args.order}` }, key: 'alerts', fetched, row: alertRow });
+        return rows({
+            head: { sort: `${args.sort_by} ${args.order}`, ...unresolvedClusters([...kept.clusters, ...dropped.clusters]) },
+            key: 'alerts',
+            fetched,
+            row: alertRow,
+        });
     },
 });
 
@@ -254,15 +264,16 @@ const listFilterValues = listTool({
     limit: { default: 50, max: 500 },
     async run(args, page, { ps }) {
         const wireField = WIRE_FIELD[args.field];
+        const selected = await withClusterUids(ps, args.filters as FilterSet | undefined);
         const fetched = await ps.read(endpoints.alertFacets, {
             body: {
-                selected: toWireFilters(await withClusterUids(ps, args.filters as FilterSet | undefined)),
+                selected: toWireFilters(selected.filters),
                 search: args.search === undefined ? undefined : { [wireField]: args.search },
             },
         });
         const values = (fetched.value[wireField] ?? []).filter((value): value is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof value));
         return rows({
-            head: { field: args.field },
+            head: { field: args.field, ...unresolvedClusters(selected.clusters) },
             key: 'values',
             fetched: { value: paginate(values, page), fetchedAtMs: fetched.fetchedAtMs },
             row: (value) => ({ value }),

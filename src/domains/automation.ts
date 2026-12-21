@@ -7,7 +7,7 @@ import * as z from 'zod/v4';
 import type { JsonObject } from '../json.js';
 import { measurement, paged, pageOf, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
 import { listTool, rows, type Tool } from '../tooling/tool.js';
-import { resolveClusters } from './clusters.js';
+import { scopeClusters, unresolvedClusters } from './clusters.js';
 
 /** This file's own indicator shape (`severity`). The workloads file has a different one (`severityLevel`). */
 const indicatorSchema = z
@@ -79,7 +79,7 @@ const listEvents = listTool({
     }),
     limit: { default: 50, max: 500 },
     async run(args, page, { ps }) {
-        const clusters = args.cluster === undefined ? undefined : await resolveClusters(ps, args.cluster);
+        const clusters = args.cluster === undefined ? undefined : await scopeClusters(ps, args.cluster);
         const fetched = await ps.readPage(
             endpoints.auditLogs,
             {
@@ -92,7 +92,7 @@ const listEvents = listTool({
             },
             page,
         );
-        return rows({ head: { from: args.from, to: args.to }, key: 'events', fetched, row: eventRow });
+        return rows({ head: { from: args.from, to: args.to, ...unresolvedClusters(clusters ?? []) }, key: 'events', fetched, row: eventRow });
     },
 });
 
