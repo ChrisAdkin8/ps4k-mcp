@@ -265,6 +265,9 @@ const filterArgs = {
     labels: z.record(z.string(), z.string()).optional().describe('Keep workloads carrying all of these Kubernetes labels.'),
 };
 
+const LABEL_KEY_FORMS =
+    'A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.';
+
 const METRICS = ['wasted_cost', 'potential_savings', 'total_cost', 'cost_increase', 'risk', 'name'] as const;
 
 const rankArgs = {
@@ -301,6 +304,42 @@ export interface WorkloadGroup {
 
 /* Pure reductions. Unit-tested directly against fixture snapshots. */
 
+/**
+ * The stored keys a requested label key can name. PerfectScale stores Kubernetes label
+ * `app.kubernetes.io/name` under `label_app_kubernetes_io_name`, so a key matches as written
+ * or in that form.
+ */
+function labelKeyForms(key: string): readonly string[] {
+    return [key, `label_${key.replace(/[^A-Za-z0-9_]/g, '_')}`];
+}
+
+function labelValue(workload: Workload, key: string): string | undefined {
+    const stored = labelKeyForms(key).find((form) => Object.hasOwn(workload.labels, form));
+    return stored === undefined ? undefined : workload.labels[stored];
+}
+
+const MAX_LABEL_KEYS_SHOWN = 40;
+
+/**
+ * Fails with kind `usage` when a requested label key is on no workload of the snapshot, so a
+ * misspelled key is not answered with an empty result that reads as "nothing matches".
+ */
+function requireLabelKeys(list: readonly Workload[], keys: readonly string[]): void {
+    if (keys.length === 0) return;
+    const present = new Set(list.flatMap((workload) => Object.keys(workload.labels)));
+    const missing = keys.filter((key) => !labelKeyForms(key).some((form) => present.has(form)));
+    if (missing.length === 0) return;
+    const known = [...present].sort();
+    const more = known.length - MAX_LABEL_KEYS_SHOWN;
+    const head = `No workload in this cluster carries the label key${missing.length === 1 ? '' : 's'} ${missing.map((key) => JSON.stringify(key)).join(', ')}.`;
+    const hint =
+        known.length === 0
+            ? 'No workload in it carries any label.'
+            : `Label keys in use: ${known.slice(0, MAX_LABEL_KEYS_SHOWN).join(', ')}${more > 0 ? `, and ${more} more` : ''}. ` +
+              'Pass a key as listed, or as Kubernetes spells it (app.kubernetes.io/name for label_app_kubernetes_io_name).';
+    fail({ kind: 'usage', message: `${head} ${hint}` });
+}
+
 function hasIssue(workload: Workload, type: string, minSeverity: number): boolean {
     return workload.indicators.some((indicator) => indicator.type === type && indicator.severity >= minSeverity);
 }
@@ -324,7 +363,7 @@ export function matchWorkloads(list: readonly Workload[], filter: WorkloadFilter
             (filter.issue === undefined || hasIssue(workload, filter.issue, filter.min_severity)) &&
             (indicators === null || workload.indicators.some((indicator) => indicators.has(indicator.name) && indicator.severity >= filter.min_severity)) &&
             (automation === null || automation.has(workload.automation)) &&
-            labels.every(([key, value]) => workload.labels[key] === value),
+            labels.every(([key, value]) => labelValue(workload, key) === value),
     );
 }
 
@@ -394,7 +433,7 @@ function groupKeys(workload: Workload, groupBy: GroupBy): readonly string[] {
             return names.length === 0 ? [NONE] : names;
         }
         case 'label':
-            return [workload.labels[groupBy.key] ?? NONE];
+            return [labelValue(workload, groupBy.key) ?? NONE];
     }
 }
 
@@ -578,7 +617,7 @@ const listWorkloads = listTool({
     name: 'ps_list_workloads',
     title: 'List workloads',
     description:
-        'Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical.',
+        `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical. ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         ...filterArgs,
@@ -592,6 +631,7 @@ const listWorkloads = listTool({
     async run(args, page, { ps }) {
         const { cluster, fetched } = await loadSnapshot(ps, args);
         const snapshot = fetched.value;
+        requireLabelKeys(snapshot.list, Object.keys(args.labels ?? {}));
         const matched = matchWorkloads(snapshot.list, args);
         const ranked = rankWorkloads(matched, args.sort_by, args.order);
         return rows({
@@ -613,7 +653,7 @@ const summarizeWorkloads = listTool({
     name: 'ps_summarize_workloads',
     title: 'Summarize workloads',
     description:
-        "Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads.",
+        `Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         group_by: z
@@ -628,8 +668,10 @@ const summarizeWorkloads = listTool({
     async run(args, page, { ps }) {
         const { cluster, fetched } = await loadSnapshot(ps, args);
         const snapshot = fetched.value;
+        const groupBy = parseGroupBy(args.group_by);
+        requireLabelKeys(snapshot.list, [...Object.keys(args.labels ?? {}), ...(groupBy.by === 'label' ? [groupBy.key] : [])]);
         const matched = matchWorkloads(snapshot.list, args);
-        const groups = groupWorkloads(matched, parseGroupBy(args.group_by), args.sort_by, args.order);
+        const groups = groupWorkloads(matched, groupBy, args.sort_by, args.order);
         return rows({
             head: {
                 cluster,
