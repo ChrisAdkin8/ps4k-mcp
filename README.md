@@ -138,7 +138,7 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 Four conventions hold for every tool:
 
 - `cluster` takes a cluster name or UID. The server resolves both from the cached cluster list, trying the UID first and the name second. A tool that reads one cluster, such as `ps_list_workloads`, refuses a reference the list does not know. The realized savings tools, the alert filters and the automation events send such a reference as a UID and name it under `unresolved_clusters`, so a deleted cluster that realized savings still reports can be queried.
-- Every list tool takes `limit` and `cursor`. A result that has more rows carries `next_cursor`. Pass it as `cursor` and keep every other argument unchanged.
+- Every list tool takes `limit` and `cursor`. A result that has more rows carries `next_cursor`. Pass it as `cursor` and keep every other argument unchanged. A cursor from `ps_realized_savings_breakdown` called without dates stops working when its default date range moves at midnight UTC.
 - Every result is one compact JSON document. It ends with `meta.as_of` (when the data was fetched) and `meta.api_budget` (requests left this minute, and seconds until the window resets).
 - A result that would exceed `PS4K_MCP_MAX_RESULT_CHARS` is cut. A list returns fewer rows and a `next_cursor`. A single record drops its largest keys, names them under `omitted`, and always keeps the keys that identify it.
 
@@ -152,14 +152,17 @@ PerfectScale allows 10 requests per minute for the whole token. The server cache
 
 ## Adding an endpoint
 
-Each file in `src/domains/` owns one part of the API: its wire schemas, its endpoints and its tools. To expose a new PerfectScale operation, edit only the domain file it belongs to.
+Each file in `src/domains/` owns one part of the API: its endpoints, its arguments and its tools. A domain may keep its wire schemas or its pure functions in helper files next to it, such as `workloads.wire.ts` and `workloads.reduce.ts`. `src/domains/shared.ts` holds what several domains use: the cluster arguments, the `order` argument, the period words and their ISO 8601 durations, the indicator schema, and the `type/name` workload label. To expose a new PerfectScale operation, a change touches these places:
 
-1. Declare the endpoint in that file's `endpoints` object. Use `read` for a single response, `paged` for a paged list with its dialect (`SNAKE_BODY`, `CAMEL_QUERY` or `CAMEL_BODY`), or `write` for a change. The compiler checks the path parameters against the path string.
-2. Declare a tool with `readTool` or `listTool`. A list tool gets `limit` and `cursor` from `listTool`. Call `ps.read` or `ps.readPage`, and build the result with `record` or `rows`. Pass `record` the `identity` keys, which the size budget never drops. A read tool cannot call a write endpoint. A write needs `destructiveTool`, which is registered only when the operator allows it.
-3. For a new domain file, add one line to `src/domains/index.ts`.
-4. Run `npm run docs` to regenerate the tables in this README.
+1. `spec/operations.json` must list the operation. Run `npm run spec:refresh` if it is new in the published docs. The fake API in the tests rejects any request whose path, query parameter or body key the spec does not declare.
+2. The domain file's `endpoints` object declares the endpoint. Use `read` for a single response, `paged` for a paged list with its dialect (`SNAKE_BODY`, `CAMEL_QUERY` or `CAMEL_BODY`), or `write` for a change. The compiler checks the path parameters against the path string. Parse with `dataOf`, `bodyOf` or `pageOf` and a lenient schema. A document passed through to the model as received is a `z.looseObject` of the fields the server needs, intersected with `jsonDocument`.
+3. The domain file declares a tool with `readTool` or `listTool`. A list tool gets `limit` and `cursor` from `listTool`, and a `resolve` that fills in any default that depends on the clock. Take the arguments from `shared.ts` where one fits. Resolve a cluster in the URL path with `resolveCluster`, and one in a request body with `scopeCluster` or `scopeClusters` and `unresolvedClusters` in the result head. Call `ps.read` or `ps.readPage`, and build the result with `record` or `rows`. Page a list the API does not page with `unpaged`. Pass `record` the `identity` keys, which the size budget never drops. A read tool cannot call a write endpoint. A write needs `destructiveTool`, which is registered only when the operator allows it and must state whether a repeat of the call is `idempotent`.
+4. An operation the server leaves out goes in the domain's `notExposed`, with the reason.
+5. A new domain file needs one line in `src/domains/index.ts`.
+6. A test calls the tool through the harness in `test/harness.ts`, with data seeded in the fake.
+7. Run `npm run docs` to regenerate the tables in this README.
 
-`npm test` then checks the rest. The coverage test requires every operation in `spec/operations.json` to be an endpoint, the auth call, or an entry in `notExposed` with a reason. The fake API in the tests rejects any request whose path, query parameter or body key the spec does not declare. When PerfectScale publishes new operations, run `npm run spec:refresh` to regenerate `spec/operations.json` from the published docs.
+`npm test` then checks the rest. The coverage test requires every operation in `spec/operations.json` to be an endpoint, the auth call, or an entry in a `notExposed` list with a reason. The structure test requires every file in `src/domains/` to be the index, the shared rules, a registered domain, or a helper next to its domain.
 
 ## Development
 
