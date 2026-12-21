@@ -164,7 +164,7 @@ test('a cursor from a default date range is refused once the UTC day has changed
     assert.equal(nextDay.isError, true, `answered ${nextDay.text.slice(0, 200)}`);
     assert.equal(
         nextDay.text,
-        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.',
+        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page. A cursor from a call without start_date and end_date also stops working when the default date range moves at midnight UTC, unless the call passes the range its result showed.',
     );
     assert.equal(h.fake.count('POST /realized-savings/clusters'), 2, 'the refused call sent nothing');
 

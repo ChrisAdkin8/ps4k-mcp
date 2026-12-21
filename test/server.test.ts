@@ -39,7 +39,7 @@ test('a cursor replayed with other arguments is rejected with an instruction', a
     assert.equal(replayed.isError, true);
     assert.equal(
         replayed.text,
-        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.',
+        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page. A cursor from a call without start_date and end_date also stops working when the default date range moves at midnight UTC, unless the call passes the range its result showed.',
     );
     await h.close();
 });
