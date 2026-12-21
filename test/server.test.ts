@@ -84,7 +84,7 @@ test('an expired token is refreshed and a 401 is retried once', async () => {
     await h.close();
 });
 
-const RATE_LIMIT = 'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server).';
+const RATE_LIMIT = 'PerfectScale rate limit reached (the documented default of 10 requests per minute, shared by every tool on this server).';
 const CACHED = 'Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.';
 
 test('an exhausted budget fails fast with the reset time and sends nothing', async () => {
@@ -126,6 +126,22 @@ test('a call refused for the rate limit says that nothing was sent only when the
     await h.close();
 });
 
+test('a call refused for the rate limit names the limit the gateway reports', async () => {
+    const h = await connect({ limitPerMinute: 5, policy: { ...POLICY, maxWaitMs: 5_000 } });
+    h.fake.seedClusters(MANY);
+    h.fake.seed('POST /alerts', []);
+    await h.call('ps_list_clusters');
+    for (let limit = 1; limit <= 3; limit++) assert.equal((await h.call('ps_list_alerts', { limit })).isError, false);
+    const result = await h.call('ps_alert_summary');
+    assert.equal(result.isError, true);
+    assert.equal(
+        result.text,
+        `PerfectScale rate limit reached (5 requests per minute, shared by every tool on this server). The next request is possible in 61 seconds. Nothing was sent. ${CACHED}`,
+    );
+    assert.equal(h.fake.requests.length, 5, 'the gateway was sent the five requests it allows and no sixth');
+    await h.close();
+});
+
 test('a 429 without any header is reported as a refusal by PerfectScale, and the next call is refused here without sending', async () => {
     const h = await connect({ rateHeaders: 'none', limitPerMinute: 2 });
     h.fake.seedClusters(CLUSTERS);
@@ -148,7 +164,7 @@ test('the instructions give the cache time and say that next_cursor can cost a r
         [
             'PerfectScale for Kubernetes: cost, waste, resilience and automation data per cluster.',
             'Start with ps_list_clusters. Every cluster argument takes a cluster name or UID.',
-            'PerfectScale allows 10 API requests per minute for this whole server. Responses are cached for up to 5 minutes, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.',
+            'PerfectScale limits API requests per minute for this whole server, and the documented default is 10. Responses are cached for up to 5 minutes, so repeating a call within that time is normally free. Following next_cursor can cost one request. Each result reports the remaining budget under meta.api_budget.',
             'Prefer filters and sort_by over paging through everything. To continue a list, pass next_cursor as cursor and keep every other argument unchanged.',
             'Money is USD.',
         ].join('\n'),

@@ -235,7 +235,7 @@ test('a short wait for the rate window is slept through, a long one fails withou
     const { fake: fake2, ps: ps2 } = setup({ policy: { cacheTtlMs: 1, maxWaitMs: 5_000 } });
     for (let i = 0; i < 9; i++) await ps2.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
     const sentBefore = fake2.requests.length;
-    assert.deepEqual(await failureOf(ps2.read(summary, {})), { kind: 'rate_limited', retryInSeconds: 61 });
+    assert.deepEqual(await failureOf(ps2.read(summary, {})), { kind: 'rate_limited', retryInSeconds: 61, limit: 10 });
     assert.equal(fake2.requests.length, sentBefore);
 });
 
@@ -360,7 +360,7 @@ test('a 429 without Retry-After or rate headers closes the budget for 60 seconds
     assert.equal(fake.requests.length, 4);
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
 
-    assert.deepEqual(await failureOf(distinct('c')), { kind: 'rate_limited', retryInSeconds: 61 });
+    assert.deepEqual(await failureOf(distinct('c')), { kind: 'rate_limited', retryInSeconds: 61, limit: 10 }, 'the gateway named no limit, so the budget holds the documented one');
     assert.equal(fake.requests.length, 4, 'the second call sent nothing');
 
     clock.advance(60_000);
