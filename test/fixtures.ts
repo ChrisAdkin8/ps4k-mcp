@@ -19,6 +19,7 @@ interface WorkloadSpec {
     readonly indicators?: readonly (readonly [name: string, type: string, severity: number])[];
     readonly automation?: string;
     readonly policy?: string;
+    /** As PerfectScale stores them: Kubernetes label `app.kubernetes.io/name` is the key `label_app_kubernetes_io_name`. */
     readonly labels?: Readonly<Record<string, string>>;
     readonly replicas?: number;
     readonly cpu?: readonly [now: number, rec: number];
@@ -83,7 +84,7 @@ export const WORKLOADS = [
             ['CpuThrottling', 'risk', 2],
             ['OverProvisionedMemRequest', 'waste', 3],
         ],
-        labels: { app: 'checkout-api', team: 'payments' },
+        labels: { label_app: 'checkout-api', label_team: 'payments' },
         cpu: [0.5, 0.9],
         mem: [4096, 1280],
         containersByName: true,
@@ -99,10 +100,19 @@ export const WORKLOADS = [
         indicators: [['OverProvisionedCpuRequest', 'waste', 2]],
         automation: 'Active',
         policy: 'extraHeadroom',
-        labels: { team: 'payments' },
+        labels: { label_team: 'payments' },
     }),
-    workload({ namespace: 'payments', name: 'fraud-worker', cost: 150, wasted: 12, savings: 8, indicators: [['OOM', 'risk', 3]], labels: { team: 'risk' } }),
-    workload({ namespace: 'platform', name: 'ingress', type: 'DaemonSet', cost: 800, wasted: 400, savings: 350, increase: 20, labels: { team: 'platform' } }),
+    workload({ namespace: 'payments', name: 'fraud-worker', cost: 150, wasted: 12, savings: 8, indicators: [['OOM', 'risk', 3]], labels: { label_team: 'risk' } }),
+    workload({
+        namespace: 'platform',
+        name: 'ingress',
+        type: 'DaemonSet',
+        cost: 800,
+        wasted: 400,
+        savings: 350,
+        increase: 20,
+        labels: { label_team: 'platform', label_app_kubernetes_io_name: 'ingress' },
+    }),
     workload({ namespace: 'platform', name: 'metrics', cost: 300, wasted: 0, savings: 0, indicators: [['CpuThrottling', 'risk', 1]] }),
     {
         ...workload({ namespace: 'EphemeralPods', name: 'Collapsed Ephemeral Pods', type: '-', cost: 5000, wasted: 4000, savings: 0 }),

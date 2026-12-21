@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { groupWorkloads, matchWorkloads, parseGroupBy, parseSnapshot, rankWorkloads, totalWorkloads } from '../src/domains/workloads.js';
 import { ToolError } from '../src/failure.js';
-import { CLUSTERS, PROD, workload, WORKLOADS } from './fixtures.js';
+import { CLUSTERS, DEV, PROD, workload, WORKLOADS } from './fixtures.js';
 import { connect, type Harness } from './harness.js';
 
 const META = { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } };
@@ -108,7 +108,7 @@ test('listing, summarizing and opening a workload costs one workloads request', 
                     mem_mib_used: { p90: 300, p95: 320, p100: 410 },
                 },
             ],
-            labels: { app: 'checkout-api', team: 'payments' },
+            labels: { label_app: 'checkout-api', label_team: 'payments' },
         },
         meta: META,
     });
@@ -219,6 +219,59 @@ test('ps_summarize_workloads groups by namespace, indicator and label', async ()
     const invalid = await h.call('ps_summarize_workloads', { cluster: PROD, group_by: 'owner' });
     assert.equal(invalid.isError, true);
     assert.match(invalid.text, /^Input validation error/);
+    await h.close();
+});
+
+test('a label key matches as Kubernetes spells it or as PerfectScale stores it, and a key no workload carries is refused', async () => {
+    const h = await seeded();
+    h.fake.seedWorkloads(DEV, [
+        workload({ namespace: 'a', name: 'many-labels', labels: Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`label_k${String(i).padStart(2, '0')}`, 'v'])) }),
+    ]);
+    const list = (args: Record<string, unknown>) => h.call('ps_list_workloads', { cluster: PROD, ...args });
+    const groups = async (args: Record<string, unknown>) =>
+        ((await h.call('ps_summarize_workloads', { cluster: PROD, ...args })).json?.groups as { key: string; workloads: number }[]).map((group) => [group.key, group.workloads]);
+
+    const payments = ['payments-Deployment-checkout-api', 'payments-StatefulSet-ledger-db'];
+    assert.deepEqual(ids(await list({ labels: { team: 'payments' } })), payments);
+    assert.deepEqual(ids(await list({ labels: { label_team: 'payments' } })), payments);
+    assert.deepEqual(ids(await list({ labels: { 'app.kubernetes.io/name': 'ingress' } })), ['platform-DaemonSet-ingress']);
+    assert.deepEqual(await groups({ group_by: 'label:app.kubernetes.io/name' }), [
+        ['(none)', 4],
+        ['ingress', 1],
+    ]);
+    assert.deepEqual(await groups({ group_by: 'label:label_team', sort_by: 'name' }), [
+        ['(none)', 1],
+        ['payments', 2],
+        ['platform', 1],
+        ['risk', 1],
+    ]);
+
+    const noValue = await list({ labels: { team: 'nobody' } });
+    assert.deepEqual([noValue.isError, noValue.json?.total, noValue.json?.workloads], [false, 0, []]);
+
+    const known = 'Label keys in use: label_app, label_app_kubernetes_io_name, label_team. Pass a key as listed, or as Kubernetes spells it (app.kubernetes.io/name for label_app_kubernetes_io_name).';
+    const refused: [string, Record<string, unknown>, string][] = [
+        ['ps_list_workloads', { labels: { tier: 'gold' } }, `No workload in this cluster carries the label key "tier". ${known}`],
+        ['ps_list_workloads', { labels: { team: 'payments', tier: 'gold', 'cost-center': '7' } }, `No workload in this cluster carries the label keys "tier", "cost-center". ${known}`],
+        ['ps_summarize_workloads', { group_by: 'label:tier' }, `No workload in this cluster carries the label key "tier". ${known}`],
+        ['ps_summarize_workloads', { group_by: 'label:constructor' }, `No workload in this cluster carries the label key "constructor". ${known}`],
+        ['ps_summarize_workloads', { labels: { tier: 'gold' } }, `No workload in this cluster carries the label key "tier". ${known}`],
+    ];
+    for (const [tool, args, text] of refused) {
+        const result = await h.call(tool, { cluster: PROD, ...args });
+        assert.equal(result.isError, true, `${tool} ${JSON.stringify(args)} answered ${result.text.slice(0, 160)}`);
+        assert.equal(result.text, text);
+    }
+
+    const capped = await h.call('ps_list_workloads', { cluster: DEV, labels: { tier: 'gold' } });
+    assert.equal(
+        capped.text,
+        `No workload in this cluster carries the label key "tier". Label keys in use: ${Array.from({ length: 40 }, (_, i) => `label_k${String(i).padStart(2, '0')}`).join(', ')}, and 5 more. Pass a key as listed, or as Kubernetes spells it (app.kubernetes.io/name for label_app_kubernetes_io_name).`,
+    );
+
+    h.fake.seedWorkloads(DEV, [workload({ namespace: 'a', name: 'unlabelled' })]);
+    const unlabelled = await h.call('ps_summarize_workloads', { cluster: DEV, period: '7d', group_by: 'label:team' });
+    assert.equal(unlabelled.text, 'No workload in this cluster carries the label key "team". No workload in it carries any label.');
     await h.close();
 });
 
