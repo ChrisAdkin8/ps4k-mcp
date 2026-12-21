@@ -1,0 +1,399 @@
+{
+  "baseUrl": "https://api.app.perfectscale.io/public/v1",
+  "operations": [
+    {
+      "method": "POST",
+      "path": "/alerts",
+      "operationId": "ListAlerts",
+      "summary": "List alerts with cursor pagination",
+      "query": [],
+      "body": {
+        "filters": {
+          "alert_severity_level": null,
+          "status": null,
+          "indicator": null,
+          "name": null,
+          "namespace": null,
+          "workload_name": null,
+          "workload_type": null,
+          "container_id": null,
+          "cluster_uid": null,
+          "acknowledged_by": null,
+          "alert_type": null,
+          "granularity": null,
+          "level": null,
+          "label": null,
+          "workload_automation_status_v2": null,
+          "channel_name": null,
+          "acknowledged": null
+        },
+        "excluded_filters": {
+          "alert_severity_level": null,
+          "status": null,
+          "indicator": null,
+          "name": null,
+          "namespace": null,
+          "workload_name": null,
+          "workload_type": null,
+          "container_id": null,
+          "cluster_uid": null,
+          "acknowledged_by": null,
+          "alert_type": null,
+          "granularity": null,
+          "level": null,
+          "label": null,
+          "workload_automation_status_v2": null,
+          "channel_name": null,
+          "acknowledged": null
+        },
+        "sort": {
+          "by": null,
+          "direction": null
+        },
+        "page_size": null,
+        "page_token": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/alerts/facets",
+      "operationId": "ListAlertFacets",
+      "summary": "Facet option lists for the alerts filter panel",
+      "query": [],
+      "body": {
+        "selected": {
+          "alert_severity_level": null,
+          "status": null,
+          "indicator": null,
+          "name": null,
+          "namespace": null,
+          "workload_name": null,
+          "workload_type": null,
+          "container_id": null,
+          "cluster_uid": null,
+          "acknowledged_by": null,
+          "alert_type": null,
+          "granularity": null,
+          "level": null,
+          "label": null,
+          "workload_automation_status_v2": null,
+          "channel_name": null,
+          "acknowledged": null
+        },
+        "excluded": {
+          "alert_severity_level": null,
+          "status": null,
+          "indicator": null,
+          "name": null,
+          "namespace": null,
+          "workload_name": null,
+          "workload_type": null,
+          "container_id": null,
+          "cluster_uid": null,
+          "acknowledged_by": null,
+          "alert_type": null,
+          "granularity": null,
+          "level": null,
+          "label": null,
+          "workload_automation_status_v2": null,
+          "channel_name": null,
+          "acknowledged": null
+        },
+        "search": {
+          "alert_severity_level": null,
+          "status": null,
+          "indicator": null,
+          "name": null,
+          "namespace": null,
+          "workload_name": null,
+          "workload_type": null,
+          "container_id": null,
+          "cluster_uid": null,
+          "acknowledged_by": null,
+          "alert_type": null,
+          "granularity": null,
+          "level": null,
+          "label": null,
+          "workload_automation_status_v2": null,
+          "channel_name": null
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/rules",
+      "operationId": "GetAllAlertRulesForTenant",
+      "summary": "List alert rules",
+      "query": [],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/rules/{id}",
+      "operationId": "GetAlertRule",
+      "summary": "Get an alert rule",
+      "query": [],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/alerts/summary",
+      "operationId": "GetAlertsSummary",
+      "summary": "Total active alert counts by alert type",
+      "query": [],
+      "body": null
+    },
+    {
+      "method": "POST",
+      "path": "/auth/public_auth",
+      "operationId": null,
+      "summary": "Public authentication for clients",
+      "query": [],
+      "body": {
+        "client_id": null,
+        "client_secret": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/automation/audit_logs",
+      "operationId": "AutomationAuditLogs",
+      "summary": "Get Automation Audit Logs with Cursor Pagination",
+      "query": [],
+      "body": {
+        "from": null,
+        "to": null,
+        "page_size": null,
+        "page_token": null,
+        "after": null,
+        "before": null,
+        "cluster_uids": null,
+        "namespaces": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/clusters",
+      "operationId": "GetClusters",
+      "summary": "",
+      "query": [],
+      "body": null
+    },
+    {
+      "method": "DELETE",
+      "path": "/clusters/{cluster_uid}",
+      "operationId": "DeleteCluster",
+      "summary": "",
+      "query": [],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{cluster_uid}",
+      "operationId": "GetCluster",
+      "summary": "",
+      "query": [
+        "period"
+      ],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{cluster_uid}/workloads",
+      "operationId": null,
+      "summary": "List all workloads in a specified cluster",
+      "query": [
+        "period",
+        "expandEphemeralWorkloads"
+      ],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{clusterUid}/node-groups",
+      "operationId": "ListInfraFit",
+      "summary": "List all node groups with infra-fit data and recommendations",
+      "query": [
+        "period",
+        "recommendationLimit",
+        "hasRecommendations",
+        "includeMuted",
+        "autoscalerType",
+        "pageSize",
+        "pageToken"
+      ],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{clusterUid}/node-groups/{nodeGroupName}",
+      "operationId": "GetInfraFitNodeGroup",
+      "summary": "Get a single node group with infra-fit data and recommendations",
+      "query": [
+        "period",
+        "recommendationLimit"
+      ],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{clusterUid}/unevictable-muted-workloads",
+      "operationId": "ListUnevictableMutedWorkloads",
+      "summary": "List unevictable muted workloads for a cluster",
+      "query": [
+        "pageSize",
+        "pageToken"
+      ],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{clusterUid}/unevictable-pods",
+      "operationId": "ListUnevictablePods",
+      "summary": "List unevictable pods in a cluster",
+      "query": [
+        "filter",
+        "mute",
+        "sortBy",
+        "sortOrder",
+        "pageSize",
+        "pageToken"
+      ],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{clusterUid}/unevictable-pods/{podUid}",
+      "operationId": "GetUnevictablePod",
+      "summary": "Get a single unevictable pod",
+      "query": [],
+      "body": null
+    },
+    {
+      "method": "GET",
+      "path": "/clusters/{clusterUid}/unevictable-report",
+      "operationId": "GetUnevictableReport",
+      "summary": "Per-pod unevictable report — one row per pod, with all its reasons combined",
+      "query": [
+        "filter",
+        "mute",
+        "sortBy",
+        "sortOrder",
+        "pageSize",
+        "pageToken"
+      ],
+      "body": null
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/clusters",
+      "operationId": "ListRealizedSavingsClusters",
+      "summary": "List realized savings per cluster",
+      "query": [],
+      "body": {
+        "startDate": null,
+        "endDate": null,
+        "filter": {
+          "clusterIds": null,
+          "pricingSource": null,
+          "transmissionStatus": null,
+          "upgradeStatus": null
+        },
+        "sortBy": null,
+        "sortOrder": null,
+        "pageSize": null,
+        "pageToken": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/clusters/summary",
+      "operationId": "GetRealizedSavingsClusterSummary",
+      "summary": "Get the realized savings summary of a cluster",
+      "query": [],
+      "body": {
+        "clusterUid": null,
+        "startDate": null,
+        "endDate": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/namespaces",
+      "operationId": "ListRealizedSavingsNamespaces",
+      "summary": "List realized savings per namespace of a cluster",
+      "query": [],
+      "body": {
+        "clusterUid": null,
+        "startDate": null,
+        "endDate": null,
+        "filter": {
+          "namespace": null
+        },
+        "sortBy": null,
+        "sortOrder": null,
+        "pageSize": null,
+        "pageToken": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/namespaces/summary",
+      "operationId": "GetRealizedSavingsNamespaceSummary",
+      "summary": "Get the realized savings summary of a namespace",
+      "query": [],
+      "body": {
+        "clusterUid": null,
+        "namespace": null,
+        "startDate": null,
+        "endDate": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/summary",
+      "operationId": "GetRealizedSavingsSummary",
+      "summary": "Get the realized savings summary of the tenant",
+      "query": [],
+      "body": {
+        "startDate": null,
+        "endDate": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/workloads",
+      "operationId": "ListRealizedSavingsWorkloads",
+      "summary": "List realized savings per workload of a namespace",
+      "query": [],
+      "body": {
+        "clusterUid": null,
+        "namespace": null,
+        "startDate": null,
+        "endDate": null,
+        "filter": {
+          "name": null,
+          "type": null
+        },
+        "sortBy": null,
+        "sortOrder": null,
+        "pageSize": null,
+        "pageToken": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/realized-savings/workloads/summary",
+      "operationId": "GetRealizedSavingsWorkloadSummary",
+      "summary": "Get the realized savings summary of a workload",
+      "query": [],
+      "body": {
+        "clusterUid": null,
+        "namespace": null,
+        "workloadId": null,
+        "startDate": null,
+        "endDate": null
+      }
+    }
+  ]
+}
