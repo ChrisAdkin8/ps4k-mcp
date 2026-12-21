@@ -13,7 +13,7 @@
 import * as z from 'zod/v4';
 
 import { type Policy, Secret, type Upstream } from '../config.js';
-import { fail, failureFromUpstream } from '../failure.js';
+import { type Failure, fail, failureFromUpstream } from '../failure.js';
 import type { Logger, Redactor } from '../log.js';
 import type { Page, PageRequest } from '../paging.js';
 import {
@@ -21,12 +21,14 @@ import {
     type AnyPagedEndpoint,
     type AnyReadEndpoint,
     type AnyWriteEndpoint,
+    bodyOf,
     type ExtraOf,
     type InputOf,
     type ItemOf,
     operationOf,
     type OutputOf,
-    parseWire,
+    read,
+    shape,
     type UpstreamPage,
     type UpstreamResponse,
     WireMismatch,
@@ -89,14 +91,30 @@ export interface PerfectScaleDeps {
     readonly redactor: Redactor;
 }
 
-/** The one operation that is not an `Endpoint`, because only this module calls it. The coverage test adds it to the endpoint set. */
-export const AUTH_OPERATION = 'POST /auth/public_auth';
-const AUTH_PATH = '/auth/public_auth';
-
 /** A token is replaced this long before upstream says it expires. */
 const TOKEN_MARGIN_MS = 30_000;
 
-const tokenSchema = z.looseObject({ access_token: z.string().min(1), expires_in: z.number().positive().catch(3600) });
+/** Only this module calls it, so it is not among the domains' endpoints. */
+const authEndpoint = read({
+    method: 'POST',
+    path: '/auth/public_auth',
+    body: shape<{ client_id: string; client_secret: string }>(),
+    parse: bodyOf(z.looseObject({ access_token: z.string().min(1), expires_in: z.number().positive().catch(3600) })),
+});
+
+/** The coverage test adds it to the domains' endpoints. */
+export const AUTH_OPERATION = operationOf(authEndpoint);
+
+/**
+ * A refused auth call, judged by its status alone. Its body may echo the credentials, so it is
+ * never read, and a 401 means the credentials, not a token that a refresh would replace.
+ */
+function authFailure(status: number, retryInSeconds: number): Failure {
+    if (status === 400 || status === 401) return { kind: 'credentials_rejected' };
+    if (status === 403) return { kind: 'forbidden', effect: 'read' };
+    if (status === 429) return { kind: 'throttled', retryInSeconds };
+    return { kind: 'unavailable', status, retryable: status >= 500 };
+}
 
 /** The loose runtime view of `InputOf<E>`. The generic signatures above keep callers precise. */
 interface Input {
@@ -239,7 +257,7 @@ export class PerfectScale implements PsWriter {
         return promise;
     }
 
-    #parse(endpoint: AnyEndpoint, response: UpstreamResponse): unknown {
+    #parse<Out>(endpoint: Pick<AnyEndpoint, 'method' | 'path'> & { readonly parse: (response: UpstreamResponse) => Out }, response: UpstreamResponse): Out {
         try {
             return endpoint.parse(response);
         } catch (error) {
@@ -263,15 +281,20 @@ export class PerfectScale implements PsWriter {
         return { operation: operationOf(endpoint), method: endpoint.method, url, body, effect: endpoint.effect };
     }
 
-    /** The only place a data request leaves the process. */
+    /**
+     * Send one request, auth included, and return its 2xx answer. A data request carries the
+     * access token and is retried once with a fresh one after a 401. A 429 is retried once when
+     * the budget reopens before the call's deadline. Any other answer fails.
+     */
     async #send(outbound: Outbound, call: CallState): Promise<UpstreamResponse> {
+        const isAuth = outbound.operation === AUTH_OPERATION;
         let refreshed = false;
         let retriedAfter429 = false;
         for (;;) {
-            const token = await this.#currentToken(call);
-            const response = await this.#exchange(outbound, { authorization: `Bearer ${token.reveal()}` }, call);
+            const token = isAuth ? null : await this.#currentToken(call);
+            const response = await this.#exchange(outbound, token === null ? {} : { authorization: `Bearer ${token.reveal()}` }, call);
             if (response.status >= 200 && response.status < 300) return response;
-            if (response.status === 401 && !refreshed) {
+            if (response.status === 401 && token !== null && !refreshed) {
                 refreshed = true;
                 if (this.#token.kind === 'ready' && this.#token.token === token) {
                     this.#replaced.push(this.#token);
@@ -283,8 +306,15 @@ export class PerfectScale implements PsWriter {
                 retriedAfter429 = true;
                 continue;
             }
-            const retryAfterSeconds = response.status === 429 ? this.budget().resets_in_s : null;
-            fail(failureFromUpstream({ effect: outbound.effect, status: response.status, body: response.body, retryAfterSeconds }, this.#deps.redactor.scrub));
+            const retryAfterSeconds = this.budget().resets_in_s;
+            fail(
+                isAuth
+                    ? authFailure(response.status, retryAfterSeconds)
+                    : failureFromUpstream(
+                          { effect: outbound.effect, status: response.status, body: response.body, retryAfterSeconds: response.status === 429 ? retryAfterSeconds : null },
+                          this.#deps.redactor.scrub,
+                      ),
+            );
         }
     }
 
@@ -384,40 +414,13 @@ export class PerfectScale implements PsWriter {
 
     async #authenticate(call: CallState): Promise<{ token: Secret; expiresAtMs: number }> {
         const { upstream } = this.#deps;
-        const outbound: Outbound = {
-            operation: AUTH_OPERATION,
-            method: 'POST',
-            url: new URL(upstream.baseUrl.href.replace(/\/+$/, '') + AUTH_PATH),
-            body: JSON.stringify({ client_id: upstream.clientId, client_secret: upstream.clientSecret.reveal() }),
-            effect: 'read',
-        };
-        let retriedAfter429 = false;
-        for (;;) {
-            const response = await this.#exchange(outbound, {}, call);
-            if (response.status === 200) {
-                let parsed: z.output<typeof tokenSchema>;
-                try {
-                    parsed = parseWire(tokenSchema, response.body);
-                } catch (error) {
-                    if (error instanceof WireMismatch) fail({ kind: 'unexpected_response', operation: AUTH_OPERATION, where: error.where });
-                    throw error;
-                }
-                const token = new Secret(parsed.access_token);
-                const now = this.#deps.clock.now();
-                this.#deps.redactor.add(token);
-                for (const old of this.#replaced) if (now >= old.expiresAtMs) this.#deps.redactor.remove(old.token);
-                this.#replaced = this.#replaced.filter((old) => now < old.expiresAtMs);
-                return { token, expiresAtMs: now + parsed.expires_in * 1000 };
-            }
-            // The body of a refused auth call is discarded unread: it may echo what was sent.
-            if (response.status === 400 || response.status === 401) fail({ kind: 'credentials_rejected' });
-            if (response.status === 403) fail({ kind: 'forbidden', effect: 'read' });
-            if (response.status === 429 && !retriedAfter429 && this.#reopensBy(call.waitUntilMs)) {
-                retriedAfter429 = true;
-                continue;
-            }
-            if (response.status === 429) fail({ kind: 'throttled', retryInSeconds: this.budget().resets_in_s });
-            fail({ kind: 'unavailable', status: response.status, retryable: response.status >= 500 });
-        }
+        const outbound = this.#outbound(authEndpoint, { body: { client_id: upstream.clientId, client_secret: upstream.clientSecret.reveal() } });
+        const issued = this.#parse(authEndpoint, await this.#send(outbound, call));
+        const token = new Secret(issued.access_token);
+        const now = this.#deps.clock.now();
+        this.#deps.redactor.add(token);
+        for (const old of this.#replaced) if (now >= old.expiresAtMs) this.#deps.redactor.remove(old.token);
+        this.#replaced = this.#replaced.filter((old) => now < old.expiresAtMs);
+        return { token, expiresAtMs: now + issued.expires_in * 1000 };
     }
 }

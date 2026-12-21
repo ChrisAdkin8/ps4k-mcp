@@ -131,7 +131,7 @@ export function write<Path extends string, Out, Query = undefined, Body = undefi
 }
 
 /** `'GET /clusters/{cluster_uid}'`. The key the coverage test and log lines use. */
-export function operationOf(endpoint: AnyEndpoint): string {
+export function operationOf(endpoint: Pick<AnyEndpoint, 'method' | 'path'>): string {
     return `${endpoint.method} ${endpoint.path}`;
 }
 
