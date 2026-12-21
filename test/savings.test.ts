@@ -253,7 +253,7 @@ test('an argument that has no effect at the group_by level is refused before any
     await h.close();
 });
 
-test('a cluster the live list no longer names is sent as a UID in the body and listed under unresolved_clusters', async () => {
+test('the clusters table takes a deleted cluster as a filter, and every other savings scope refuses a cluster the live list does not name', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
     const gone = '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3';
@@ -266,27 +266,48 @@ test('a cluster the live list no longer names is sent as a UID in the body and l
     assert.equal(clusters.isError, false, clusters.text);
     assert.deepEqual(clusters.json?.rows, [{ cluster_uid: gone, name: gone, realized_savings: 10, realized_savings_pct: 2 }]);
     assert.deepEqual(clusters.json?.unresolved_clusters, [gone]);
-    assert.deepEqual(h.fake.sent('POST /realized-savings/clusters')[0]?.body, { ...dates, ...paging, filter: { clusterIds: [gone, DEV] } });
+    const live = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'cluster', only: ['dev'] });
+    assert.equal(live.json?.unresolved_clusters, undefined);
+    assert.deepEqual(
+        h.fake.sent('POST /realized-savings/clusters').map((request) => request.body),
+        [
+            { ...dates, ...paging, filter: { clusterIds: [gone, DEV] } },
+            { ...dates, ...paging, filter: { clusterIds: [DEV] } },
+        ],
+    );
 
-    h.fake.seed('POST /realized-savings/namespaces', [{ clusterUid: gone, namespace: 'payments', realizedSavings: usd('4.00'), realizedSavingsPct: 1 }]);
-    const namespaces = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'namespace', cluster: gone });
-    assert.deepEqual([namespaces.json?.cluster, namespaces.json?.unresolved_clusters], [{ uid: gone }, [gone]]);
-    assert.deepEqual(namespaces.json?.rows, [{ cluster_uid: gone, namespace: 'payments', realized_savings: 4, realized_savings_pct: 1 }]);
-    assert.deepEqual(h.fake.sent('POST /realized-savings/namespaces')[0]?.body, { ...dates, ...paging, clusterUid: gone });
+    const unknown = (ref: string) => `Not found: PerfectScale has no cluster with name or UID "${ref}". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}).`;
+    const refused: readonly (readonly [tool: string, args: Record<string, unknown>, ref: string])[] = [
+        ['ps_realized_savings_breakdown', { group_by: 'namespace', cluster: gone }, gone],
+        ['ps_realized_savings_breakdown', { group_by: 'workload', cluster: 'prod-us-east1', namespace: 'payments' }, 'prod-us-east1'],
+        ['ps_realized_savings_summary', { cluster: gone }, gone],
+        ['ps_realized_savings_summary', { cluster: 'prod-us-east1', namespace: 'payments' }, 'prod-us-east1'],
+        ['ps_realized_savings_summary', { cluster: gone, namespace: 'payments', workload_id: 'w1' }, gone],
+    ];
+    for (const [tool, args, ref] of refused) {
+        const result = await h.call(tool, { ...range, ...args });
+        assert.deepEqual([result.isError, result.text], [true, unknown(ref)], `${tool} ${JSON.stringify(args)}`);
+    }
+    assert.deepEqual(
+        h.fake.requests.map((request) => request.operation).filter((operation) => operation !== 'POST /realized-savings/clusters'),
+        ['POST /auth/public_auth', 'GET /clusters'],
+        'a refused call sent nothing, and the cluster list was read once',
+    );
+    await h.close();
+});
 
-    h.fake.seed('POST /realized-savings/workloads', []);
-    const workloads = await h.call('ps_realized_savings_breakdown', { ...range, group_by: 'workload', cluster: gone, namespace: 'payments' });
-    assert.deepEqual([workloads.json?.cluster, workloads.json?.unresolved_clusters], [{ uid: gone }, [gone]]);
-    assert.deepEqual(h.fake.sent('POST /realized-savings/workloads')[0]?.body, { ...dates, ...paging, clusterUid: gone, namespace: 'payments' });
-
-    h.fake.respond('POST /realized-savings/clusters/summary', { data: SUMMARY });
-    const summary = await h.call('ps_realized_savings_summary', { ...range, cluster: gone });
-    assert.deepEqual([summary.json?.scope, summary.json?.unresolved_clusters, summary.json?.realized_savings], [{ level: 'cluster', cluster: { uid: gone } }, [gone], 299.5]);
-    assert.deepEqual(h.fake.sent('POST /realized-savings/clusters/summary')[0]?.body, { ...dates, clusterUid: gone });
-
-    const live = await h.call('ps_realized_savings_summary', { ...range, cluster: 'dev' });
-    assert.deepEqual([live.json?.scope, live.json?.unresolved_clusters], [{ level: 'cluster', cluster: { uid: DEV, name: 'dev' } }, undefined]);
-    assert.equal(h.fake.count('GET /clusters'), 1);
+test('the breakdown tool tells the model where a deleted cluster appears and what unresolved_clusters means', async () => {
+    const h = await connect();
+    const { tools } = await h.client.listTools();
+    const breakdown = tools.find((tool) => tool.name === 'ps_realized_savings_breakdown');
+    assert.equal(
+        breakdown?.description,
+        'Realized savings per cluster, per namespace of a cluster, or per workload of a namespace, sorted. Use it to find where automation saved the most. A deleted cluster appears only with group_by cluster, where its name is its UID.',
+    );
+    assert.equal(
+        (breakdown?.inputSchema.properties as Record<string, { description?: string }>).only?.description,
+        'Keep only these rows: cluster names or UIDs, namespaces, or workload names, matching group_by. With group_by cluster, a reference that names no live cluster is sent as a UID, which matches a deleted cluster or nothing, and the result lists it under unresolved_clusters.',
+    );
     await h.close();
 });
 

@@ -78,22 +78,23 @@ test('an addressed indicator sent without a severity is listed by name alone', a
     await h.close();
 });
 
-test('a cluster the live list does not name is sent as a UID and listed under unresolved_clusters, and a shared name is still refused', async () => {
+test('a cluster the live list does not name is refused with the known clusters, and so is a name that two clusters share', async () => {
     const h = await connect();
-    h.fake.seedClusters([...CLUSTERS, { id: '3', uid: '11111111-2222-4333-8444-555555555555', name: 'dev' }]);
+    const twin = '11111111-2222-4333-8444-555555555555';
+    h.fake.seedClusters([...CLUSTERS, { id: '3', uid: twin, name: 'dev' }]);
     h.fake.seed(OP, [entry(0)]);
-    const gone = '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3';
-    const result = await h.call('ps_list_automation_events', { cluster: [gone, 'prod-us-east-1'] });
-    assert.equal(result.isError, false, result.text);
-    assert.deepEqual([result.json?.returned, result.json?.unresolved_clusters], [1, [gone]]);
-    assert.deepEqual(h.fake.sent(OP), [{ path: '/automation/audit_logs', query: {}, body: { cluster_uids: [gone, PROD], page_size: 50 } }]);
-
-    const live = await h.call('ps_list_automation_events', { cluster: [PROD] });
-    assert.deepEqual([live.json?.returned, live.json?.unresolved_clusters], [1, undefined]);
-
+    const misspelled = await h.call('ps_list_automation_events', { cluster: ['prod-us-east1', 'prod-us-east-1'] });
+    assert.deepEqual(
+        [misspelled.isError, misspelled.text],
+        [true, `Not found: PerfectScale has no cluster with name or UID "prod-us-east1". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}), dev (${twin}).`],
+    );
     const shared = await h.call('ps_list_automation_events', { cluster: ['dev'] });
-    assert.equal(shared.text, `2 clusters are named dev. Pass one of these UIDs as cluster: ${DEV}, 11111111-2222-4333-8444-555555555555.`);
-    assert.equal(h.fake.count(OP), 2);
+    assert.equal(shared.text, `2 clusters are named dev. Pass one of these UIDs as cluster: ${DEV}, ${twin}.`);
+    assert.equal(h.fake.count(OP), 0);
+
+    const live = await h.call('ps_list_automation_events', { cluster: ['prod-us-east-1', twin] });
+    assert.deepEqual([live.json?.returned, live.json?.unresolved_clusters], [1, undefined]);
+    assert.deepEqual(h.fake.sent(OP), [{ path: '/automation/audit_logs', query: {}, body: { cluster_uids: [PROD, twin], page_size: 50 } }]);
     await h.close();
 });
 
