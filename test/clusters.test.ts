@@ -112,3 +112,24 @@ test('with delete allowed, a wrong name refuses, the right one deletes, and a se
     assert.deepEqual((remaining.json?.clusters as { name: string }[]).map((row) => row.name), ['dev']);
     await h.close();
 });
+
+test('a delete that was sent clears the cached cluster list even when its answer is lost or is an error', async () => {
+    const h = await withClusters({ allowDestructive: true });
+    await h.call('ps_list_clusters');
+
+    h.fake.failNext('DELETE /clusters/{cluster_uid}', { status: 503, body: { message: 'upstream unavailable' } });
+    const failed = await h.call('ps_delete_cluster', { cluster_uid: DEV, confirm_name: 'dev' });
+    assert.equal(failed.text, 'PerfectScale failed with HTTP 503. One retry later may succeed, and it costs one API request.');
+    const afterError = await h.call('ps_list_clusters');
+    assert.deepEqual((afterError.json?.clusters as { name: string }[]).map((row) => row.name), ['dev', 'prod-us-east-1']);
+    assert.equal(h.fake.count('GET /clusters'), 2, 'the failed delete cleared the cached cluster list');
+
+    h.fake.cutNext('DELETE /clusters/{cluster_uid}');
+    const lost = await h.call('ps_delete_cluster', { cluster_uid: DEV, confirm_name: 'dev' });
+    assert.equal(lost.text, 'The call to PerfectScale failed or timed out, or this server failed while handling it. One retry later may succeed, and it costs one API request.');
+    const afterLoss = await h.call('ps_list_clusters');
+    assert.deepEqual((afterLoss.json?.clusters as { name: string }[]).map((row) => row.name), ['prod-us-east-1']);
+    assert.equal(h.fake.count('GET /clusters'), 3, 'the delete whose answer was lost cleared the cached cluster list');
+    assert.equal(h.fake.count('DELETE /clusters/{cluster_uid}'), 2);
+    await h.close();
+});

@@ -129,6 +129,28 @@ test('a 429 from upstream is honoured', async () => {
     await h.close();
 });
 
+test('a response whose body fails after the headers is a retryable failure, not a crash, and is not cached', async () => {
+    const h = await connect();
+    h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 3, cost: 1, waste: 2 } } });
+    h.fake.cutNext('GET /alerts/summary');
+    const cut = await h.call('ps_alert_summary');
+    assert.equal(cut.isError, true);
+    assert.equal(cut.text, 'The call to PerfectScale failed or timed out, or this server failed while handling it. One retry later may succeed, and it costs one API request.');
+    const events = h.logLines.map((line) => JSON.parse(line) as { level: string; event: string; operation?: string; outcome?: string });
+    assert.deepEqual(
+        events.filter((event) => event.level !== 'info' || event.event === 'tool_call').map(({ level, event, operation, outcome }) => ({ level, event, operation, outcome })),
+        [
+            { level: 'warn', event: 'upstream_body_failed', operation: 'GET /alerts/summary', outcome: undefined },
+            { level: 'info', event: 'tool_call', operation: undefined, outcome: 'unavailable' },
+        ],
+    );
+
+    const next = await h.call('ps_alert_summary');
+    assert.deepEqual(next.json?.active, { resilience: 3, cost: 1, waste: 2 });
+    assert.equal(h.fake.count('GET /alerts/summary'), 2);
+    await h.close();
+});
+
 test('each error-body dialect and status reaches the model as an instruction', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);

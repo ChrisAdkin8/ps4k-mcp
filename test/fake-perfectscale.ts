@@ -98,6 +98,7 @@ export class FakePerfectScale {
     readonly #echoCredentials: boolean;
     readonly #tokens = new Map<string, number>();
     readonly #faults = new Map<string, FakeFault[]>();
+    readonly #cuts = new Map<string, number>();
     readonly #collections = new Map<string, { rows: readonly unknown[]; meta: Readonly<Record<string, unknown>> }>();
     readonly #responses = new Map<string, unknown>();
     readonly #workloads = new Map<string, readonly unknown[]>();
@@ -122,6 +123,24 @@ export class FakePerfectScale {
 
     /** Pass as `AppDeps.fetch`. */
     readonly fetch: typeof fetch = async (input, init) => {
+        const response = await this.#answer(input, init);
+        const operation = this.requests.at(-1)?.operation ?? null;
+        const cuts = operation === null ? 0 : (this.#cuts.get(operation) ?? 0);
+        if (operation === null || cuts === 0) return response;
+        this.#cuts.set(operation, cuts - 1);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+                if (bytes.length > 1) controller.enqueue(bytes.slice(0, Math.floor(bytes.length / 2)));
+            },
+            pull(controller) {
+                controller.error(new TypeError('terminated'));
+            },
+        });
+        return new Response(body, { status: response.status, headers: response.headers });
+    };
+
+    readonly #answer = async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]): Promise<Response> => {
         const url = new URL(input instanceof Request ? input.url : String(input));
         const method = (init?.method ?? 'GET').toUpperCase();
         const headers = new Headers(init?.headers);
@@ -195,6 +214,11 @@ export class FakePerfectScale {
     /** The next request to `operation` gets this response instead of data. */
     failNext(operation: string, fault: FakeFault): void {
         this.#faults.set(operation, [...(this.#faults.get(operation) ?? []), fault]);
+    }
+
+    /** The next response to `operation` arrives with its headers and then loses the connection, so reading its body fails. */
+    cutNext(operation: string): void {
+        this.#cuts.set(operation, (this.#cuts.get(operation) ?? 0) + 1);
     }
 
     /** Invalidate every issued token, as if it expired early. The next data request gets a 401. */
