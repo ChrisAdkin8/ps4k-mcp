@@ -147,6 +147,40 @@ test('the breakdown per cluster pages the camelCase body dialect and maps sort a
     await h.close();
 });
 
+test('a cursor from a default date range is refused once the UTC day has changed, and the dates of its result keep it valid', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    h.fake.seed('POST /realized-savings/clusters', [row(1), row(2), row(3)]);
+    const args = { group_by: 'cluster', limit: 2 };
+    const names = (result: { json: Record<string, unknown> | undefined }) => (result.json?.rows as { name: string }[]).map((r) => r.name);
+    const first = await h.call('ps_realized_savings_breakdown', args);
+    assert.deepEqual(first.json?.range, { start_date: '2026-11-22', end_date: '2026-12-22' });
+    const cursor = first.json?.next_cursor;
+    assert.deepEqual(names(await h.call('ps_realized_savings_breakdown', { ...args, cursor })), ['cluster-3']);
+    assert.equal(h.fake.count('POST /realized-savings/clusters'), 2);
+
+    h.clock.advance(14 * 3_600_000);
+    const nextDay = await h.call('ps_realized_savings_breakdown', { ...args, cursor });
+    assert.equal(nextDay.isError, true, `answered ${nextDay.text.slice(0, 200)}`);
+    assert.equal(
+        nextDay.text,
+        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.',
+    );
+    assert.equal(h.fake.count('POST /realized-savings/clusters'), 2, 'the refused call sent nothing');
+
+    const pinned = await h.call('ps_realized_savings_breakdown', { ...args, start_date: '2026-11-22', end_date: '2026-12-22', cursor });
+    assert.deepEqual(names(pinned), ['cluster-3']);
+    assert.deepEqual(h.fake.sent('POST /realized-savings/clusters').at(-1)?.body, {
+        endDate: '2026-12-22',
+        pageSize: 2,
+        pageToken: 'off-2',
+        sortBy: 'realizedSavings',
+        sortOrder: 'desc',
+        startDate: '2026-11-22',
+    });
+    await h.close();
+});
+
 test('the breakdown per workload needs cluster and namespace, and names map to the level', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
