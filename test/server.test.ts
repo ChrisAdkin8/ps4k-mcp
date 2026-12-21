@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { PROD } from './fixtures.js';
+import { type CallResult, connect, type Harness, TEST_SECRET } from './harness.js';
+
+const MANY = Array.from({ length: 7 }, (_, i) => ({ id: String(i), uid: `00000000-0000-4000-8000-00000000000${i}`, name: `cluster-${i}-${'x'.repeat(60)}` }));
+const POLICY = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 };
+
+async function walk(h: Harness, tool: string, args: Record<string, unknown>): Promise<{ pages: CallResult[]; rows: unknown[] }> {
+    const pages: CallResult[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 50; i++) {
+        const page = await h.call(tool, { ...args, ...(cursor === undefined ? {} : { cursor }) });
+        assert.equal(page.isError, false, page.text);
+        pages.push(page);
+        cursor = page.json?.next_cursor as string | undefined;
+        if (cursor === undefined) break;
+    }
+    const key = Object.keys(pages[0]?.json ?? {}).find((name) => Array.isArray(pages[0]?.json?.[name]));
+    return { pages, rows: pages.flatMap((page) => page.json?.[key ?? ''] as unknown[]) };
+}
+
+test('walking next_cursor over an unpaged list returns every row once from one upstream request', async () => {
+    const h = await connect();
+    h.fake.seedClusters(MANY);
+    const { pages, rows } = await walk(h, 'ps_list_clusters', { limit: 3 });
+    assert.deepEqual(pages.map((page) => page.json?.returned), [3, 3, 1]);
+    assert.deepEqual((rows as { name: string }[]).map((row) => row.name), MANY.map((cluster) => cluster.name));
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    await h.close();
+});
+
+test('a cursor replayed with other arguments is rejected with an instruction', async () => {
+    const h = await connect();
+    h.fake.seedClusters(MANY);
+    const first = await h.call('ps_list_clusters', { limit: 3 });
+    const replayed = await h.call('ps_list_clusters', { limit: 4, cursor: first.json?.next_cursor });
+    assert.equal(replayed.isError, true);
+    assert.equal(
+        replayed.text,
+        'This cursor does not belong to these arguments. Pass next_cursor with every other argument exactly as in the call that returned it, or drop cursor to start from the first page.',
+    );
+    await h.close();
+});
+
+test('a result over the size budget is trimmed and the cursor resumes at the first row not shown', async () => {
+    const h = await connect({ policy: { ...POLICY, maxResultChars: 600 } });
+    h.fake.seedClusters(MANY);
+    const first = await h.call('ps_list_clusters', { limit: 5 });
+    assert.ok(first.text.length <= 600, `fits (${first.text.length})`);
+    assert.equal(first.json?.returned, 2);
+    assert.equal(first.json?.note, 'Trimmed to fit the result size budget. Continue with next_cursor.');
+
+    const { rows } = await walk(h, 'ps_list_clusters', { limit: 5 });
+    assert.deepEqual((rows as { name: string }[]).map((row) => row.name), MANY.map((cluster) => cluster.name));
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    await h.close();
+});
+
+test('concurrent tool calls share one auth request', async () => {
+    const h = await connect();
+    h.fake.seedClusters(MANY);
+    await Promise.all([h.call('ps_list_clusters'), h.call('ps_get_cluster', { cluster: PROD.replace('6f', '00') }), h.call('ps_list_clusters', { limit: 1 })]);
+    assert.equal(h.fake.count('POST /auth/public_auth'), 1);
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    await h.close();
+});
+
+test('an expired token is refreshed and a 401 is retried once', async () => {
+    const h = await connect({ tokenTtlSeconds: 600, policy: { ...POLICY, cacheTtlMs: 1 } });
+    h.fake.seedClusters(MANY);
+    await h.call('ps_list_clusters');
+    h.clock.advance(600_000);
+    await h.call('ps_list_clusters');
+    assert.equal(h.fake.count('POST /auth/public_auth'), 2);
+    h.fake.expireTokens();
+    const result = await h.call('ps_list_clusters');
+    assert.equal(result.isError, false);
+    assert.deepEqual(
+        h.fake.requests.slice(-3).map((request) => request.operation),
+        ['GET /clusters', 'POST /auth/public_auth', 'GET /clusters'],
+    );
+    await h.close();
+});
+
+test('an exhausted budget fails fast with the reset time and sends nothing', async () => {
+    const h = await connect({ policy: { ...POLICY, cacheTtlMs: 1, maxWaitMs: 5_000 } });
+    h.fake.seedClusters(MANY);
+    for (let i = 0; i < 9; i++) {
+        const ok = await h.call('ps_list_clusters');
+        assert.equal(ok.isError, false);
+        h.clock.advance(1);
+    }
+    const sentBefore = h.fake.requests.length;
+    const result = await h.call('ps_list_clusters');
+    assert.equal(result.isError, true);
+    assert.equal(
+        result.text,
+        'PerfectScale rate limit reached (10 requests per minute, shared by every tool on this server). The next request is possible in 61 seconds. Nothing was sent. Results fetched in the last 1 minutes are cached, so repeating an earlier call or following a next_cursor is still free.',
+    );
+    assert.equal(h.fake.requests.length, sentBefore);
+    await h.close();
+});
+
+test('a short wait for the window is slept through and meta reports the budget', async () => {
+    const h = await connect({ policy: { ...POLICY, cacheTtlMs: 1 } });
+    h.fake.seedClusters(MANY);
+    for (let i = 0; i < 9; i++) {
+        await h.call('ps_list_clusters');
+        h.clock.advance(1);
+    }
+    h.clock.advance(40_000);
+    const result = await h.call('ps_list_clusters', { limit: 1 });
+    assert.equal(result.isError, false);
+    assert.deepEqual(h.clock.sleeps, [20_241]);
+    assert.deepEqual((result.json?.meta as { api_budget: unknown }).api_budget, { remaining: 9, resets_in_s: 61 });
+    await h.close();
+});
+
+test('a 429 from upstream is honoured', async () => {
+    const h = await connect();
+    h.fake.seedClusters(MANY);
+    h.fake.failNext('GET /clusters', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '45' } });
+    const result = await h.call('ps_list_clusters');
+    assert.equal(result.isError, true);
+    assert.match(result.text, /^PerfectScale rate limit reached .* The next request is possible in 45 seconds\./);
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    await h.close();
+});
+
+test('each error-body dialect and status reaches the model as an instruction', async () => {
+    const h = await connect();
+    const call = () => h.call('ps_get_cluster', { cluster: PROD });
+    const op = 'GET /clusters/{cluster_uid}';
+
+    h.fake.failNext(op, {
+        status: 400,
+        body: { type: 'about:blank', title: 'Bad Request', status: 400, code: 'invalid_period', retryable: false, detail: 'period must look like 30d' },
+    });
+    assert.equal((await call()).text, 'PerfectScale rejected the request (400 invalid_period): period must look like 30d. Correct the arguments and call ps_get_cluster again.');
+
+    h.fake.failNext(op, { status: 400, body: { message: 'Validation failed', errors: [{ field: 'period', message: 'unknown unit' }] } });
+    assert.equal((await call()).text, 'PerfectScale rejected the request (400): Validation failed. period: unknown unit. Correct the arguments and call ps_get_cluster again.');
+
+    h.fake.failNext(op, { status: 400, body: { message: 'Bad request', error: 'period' } });
+    assert.equal((await call()).text, 'PerfectScale rejected the request (400): Bad request. period. Correct the arguments and call ps_get_cluster again.');
+
+    h.fake.failNext(op, { status: 403, body: { message: 'Forbidden' } });
+    assert.equal(
+        (await call()).text,
+        'PerfectScale denied access (403). The tenant licence may lack the Public API (an EXPERT package feature), or the API token role is too low. Tell the user, retrying will not help.',
+    );
+
+    assert.equal((await call()).text, 'Not found: Cluster not found.');
+
+    h.fake.failNext(op, { status: 500, body: { code: 'internal_error', retryable: false, title: 'Internal' } });
+    assert.equal((await call()).text, 'PerfectScale failed with HTTP 500. Retrying the same call is unlikely to help.');
+
+    h.fake.failNext(op, { status: 200, body: { data: { name: 'x' } } });
+    assert.equal(
+        (await call()).text,
+        'PerfectScale answered GET /clusters/{cluster_uid} in a shape this server does not understand (at $.data.uid). The server needs an update. Do not retry.',
+    );
+    await h.close();
+});
+
+test('credentials echoed by PerfectScale reach neither a result nor the log', async () => {
+    const h = await connect({ echoCredentials: true });
+    h.fake.seedClusters(MANY);
+    await h.call('ps_list_clusters');
+    const token = h.fake.requests.find((request) => request.authorization !== null)?.authorization?.slice('Bearer '.length);
+    assert.ok(token !== undefined && token.length > 10);
+
+    h.fake.failNext('GET /clusters/{cluster_uid}', { status: 400, body: { message: 'bad request' } });
+    const rejected = await h.call('ps_get_cluster', { cluster: PROD });
+    const missing = await h.call('ps_get_cluster', { cluster: PROD });
+    h.clock.advance(301_000);
+    h.fake.expireTokens();
+    h.fake.failNext('GET /clusters', { status: 401, body: { message: 'Unauthorized' } });
+    const refused = await h.call('ps_list_clusters', { limit: 2 });
+
+    for (const result of [rejected, missing, refused]) {
+        assert.equal(result.isError, true);
+        assert.equal(result.text.includes(TEST_SECRET), false, result.text);
+        assert.equal(result.text.includes(token), false, result.text);
+    }
+    assert.match(rejected.text, /received client_secret=\[redacted\] authorization=Bearer \[redacted\]/);
+    const log = h.logLines.join('');
+    assert.equal(log.includes(TEST_SECRET), false);
+    assert.equal(log.includes(token), false);
+    await h.close();
+});

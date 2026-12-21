@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { CLUSTERS, DEV, PROD } from './fixtures.js';
+import { connect, type Harness } from './harness.js';
+
+async function withClusters(options?: Parameters<typeof connect>[0]): Promise<Harness> {
+    const h = await connect(options);
+    h.fake.seedClusters(CLUSTERS);
+    return h;
+}
+
+test('ps_list_clusters returns compact rows sorted by name', async () => {
+    const h = await withClusters();
+    const result = await h.call('ps_list_clusters');
+    assert.deepEqual(result.json, {
+        total: 2,
+        clusters: [
+            { uid: DEV, name: 'dev', cloud: 'gcp', last_data_at: '2026-12-21T09:00:00Z' },
+            { uid: PROD, name: 'prod-us-east-1', cloud: 'aws', region: 'us-east-1', last_data_at: '2026-12-21T10:00:00Z' },
+        ],
+        returned: 2,
+        meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 8, resets_in_s: 60 } },
+    });
+    assert.deepEqual(h.fake.sent('GET /clusters'), [{ path: '/clusters', query: {}, body: null }]);
+
+    const filtered = await h.call('ps_list_clusters', { name_contains: 'PROD' });
+    assert.deepEqual((filtered.json?.clusters as { name: string }[]).map((row) => row.name), ['prod-us-east-1']);
+    assert.equal(h.fake.count('GET /clusters'), 1);
+    await h.close();
+});
+
+test('ps_get_cluster resolves a name through the cached list and sends the period', async () => {
+    const h = await withClusters();
+    const result = await h.call('ps_get_cluster', { cluster: 'Prod-US-East-1', period: '7d' });
+    assert.deepEqual(result.json, {
+        cluster: { uid: PROD, name: 'prod-us-east-1', cloud: 'aws', region: 'us-east-1', created_at: '2025-01-01T00:00:00Z', last_data_at: '2026-12-21T10:00:00Z' },
+        period: '7d',
+        meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } },
+    });
+    assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}'), [{ path: `/clusters/${PROD}`, query: { period: '7d' }, body: null }]);
+
+    await h.call('ps_get_cluster', { cluster: PROD });
+    assert.equal(h.fake.count('GET /clusters'), 1, 'a UID needs no lookup');
+    await h.close();
+});
+
+test('an unknown cluster name lists the known ones, and a shared name asks for a UID', async () => {
+    const h = await connect();
+    h.fake.seedClusters([...CLUSTERS, { id: '3', uid: '11111111-2222-4333-8444-555555555555', name: 'dev' }]);
+    const missing = await h.call('ps_get_cluster', { cluster: 'staging' });
+    assert.equal(missing.isError, true);
+    assert.equal(
+        missing.text,
+        `Not found: PerfectScale has no cluster named "staging". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}), dev (11111111-2222-4333-8444-555555555555).`,
+    );
+    const shared = await h.call('ps_get_cluster', { cluster: 'dev' });
+    assert.equal(shared.text, `2 clusters are named dev. Pass one of these UIDs as cluster: ${DEV}, 11111111-2222-4333-8444-555555555555.`);
+    assert.equal(h.fake.count('GET /clusters/{cluster_uid}'), 0);
+    await h.close();
+});
+
+test('ps_delete_cluster does not exist unless the operator allowed it', async () => {
+    const h = await withClusters();
+    const { tools } = await h.client.listTools();
+    assert.equal(tools.some((tool) => tool.name === 'ps_delete_cluster'), false);
+    assert.equal(tools.every((tool) => tool.annotations?.readOnlyHint === true), true);
+
+    await assert.rejects(h.call('ps_delete_cluster', { cluster_uid: PROD, confirm_name: 'prod-us-east-1' }), /Tool ps_delete_cluster not found/);
+    assert.equal(h.fake.count('DELETE /clusters/{cluster_uid}'), 0);
+    await h.close();
+});
+
+test('with delete allowed, a wrong name refuses, the right one deletes, and a second delete reports not found', async () => {
+    const h = await withClusters({ allowDestructive: true });
+    const { tools } = await h.client.listTools();
+    const tool = tools.find((candidate) => candidate.name === 'ps_delete_cluster');
+    assert.deepEqual(tool?.annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true });
+
+    const wrong = await h.call('ps_delete_cluster', { cluster_uid: PROD, confirm_name: 'prod' });
+    assert.equal(wrong.isError, true);
+    assert.equal(wrong.text, `Cluster ${PROD} is named prod-us-east-1, not prod. Nothing was deleted.`);
+    assert.equal(h.fake.count('DELETE /clusters/{cluster_uid}'), 0);
+
+    const done = await h.call('ps_delete_cluster', { cluster_uid: PROD, confirm_name: 'prod-us-east-1' });
+    assert.deepEqual(done.json?.deleted, { uid: PROD, name: 'prod-us-east-1' });
+    assert.deepEqual(h.fake.sent('DELETE /clusters/{cluster_uid}'), [{ path: `/clusters/${PROD}`, query: {}, body: null }]);
+
+    const again = await h.call('ps_delete_cluster', { cluster_uid: PROD, confirm_name: 'prod-us-east-1' });
+    assert.equal(again.text, `Not found: PerfectScale has no cluster with UID ${PROD}. It was already removed, or never existed. Nothing was deleted.`);
+    assert.equal(h.fake.count('DELETE /clusters/{cluster_uid}'), 1);
+    assert.equal(h.fake.count('GET /clusters'), 2, 'the delete cleared the cached cluster list');
+
+    const remaining = await h.call('ps_list_clusters');
+    assert.deepEqual((remaining.json?.clusters as { name: string }[]).map((row) => row.name), ['dev']);
+    await h.close();
+});

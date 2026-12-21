@@ -1,0 +1,25 @@
+[
+  {
+    "name": "ps_list_clusters",
+    "title": "List clusters",
+    "description": "List the Kubernetes clusters PerfectScale monitors, with UID, name, cloud, region and last data time. Start here. Every other tool takes a cluster name or UID.",
+    "arguments": [
+      "name_contains",
+      "limit",
+      "cursor"
+    ],
+    "required": []
+  },
+  {
+    "name": "ps_get_cluster",
+    "title": "Get cluster",
+    "description": "One cluster's details and its carbon emission figures.",
+    "arguments": [
+      "cluster",
+      "period"
+    ],
+    "required": [
+      "cluster"
+    ]
+  }
+]

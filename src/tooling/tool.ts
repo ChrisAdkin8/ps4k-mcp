@@ -1,0 +1,179 @@
+/**
+ * What a tool is. Domain files build tools with `readTool`, `listTool` and `destructiveTool`
+ * and return a `RecordOutput` or a `ListOutput`. They never touch the MCP SDK, cursors, the
+ * size budget, error text or redaction. `app.ts` supplies all of that around `invoke`.
+ */
+import type { ToolAnnotations } from '@modelcontextprotocol/server';
+import * as z from 'zod/v4';
+
+import { compact, type JsonObject } from '../json.js';
+import type { Page, PageAnchor, PageRequest } from '../paging.js';
+import type { Fetched, PsReader, PsWriter } from '../perfectscale/client.js';
+
+/** The prefix keeps names unambiguous in hosts that do not namespace tools by server. */
+export type ToolName = `ps_${string}`;
+
+/** `'destructive'` tools are registered only when the operator set PS4K_MCP_ALLOW_DELETE. */
+export type Access = 'read' | 'destructive';
+
+export interface ReadEnv {
+    readonly ps: PsReader;
+    readonly now: () => number;
+}
+
+export interface WriteEnv {
+    readonly ps: PsWriter;
+    readonly now: () => number;
+}
+
+/** One object, for the `ps_get_*` tools and the summaries. */
+export interface RecordOutput {
+    readonly kind: 'record';
+    readonly body: JsonObject;
+    /**
+     * Top-level keys of `body` the renderer may drop, in this order, when the result exceeds
+     * the size budget. Dropped keys are named in the result under `omitted`.
+     */
+    readonly shed: readonly string[];
+    readonly asOfMs: number | null;
+}
+
+/** Rows plus the position they came from. The renderer decides how many rows fit and derives `next_cursor`. */
+export interface ListOutput {
+    readonly kind: 'list';
+    /** Context printed before the rows: the resolved cluster, the period, totals over everything that matched. */
+    readonly head: JsonObject;
+    /** Name of the row array in the result, for example `workloads`. */
+    readonly key: string;
+    readonly rows: readonly JsonObject[];
+    readonly total: number | null;
+    readonly at: PageAnchor;
+    readonly after: PageAnchor | null;
+    readonly asOfMs: number | null;
+}
+
+export type ToolOutput = RecordOutput | ListOutput;
+
+interface ToolMeta {
+    readonly name: ToolName;
+    readonly title: string;
+    /** First sentence is the one-liner in the README table. */
+    readonly description: string;
+    readonly access: Access;
+    /** The schema the model sees. For list tools it already includes `limit` and `cursor`. */
+    readonly input: z.ZodObject;
+}
+
+/** `args` were validated against `input` by the SDK before `invoke` runs. */
+export type Tool =
+    | (ToolMeta & {
+          readonly kind: 'record';
+          readonly invoke: (args: Readonly<Record<string, unknown>>, env: WriteEnv) => Promise<RecordOutput>;
+      })
+    | (ToolMeta & {
+          readonly kind: 'list';
+          readonly access: 'read';
+          readonly invoke: (args: Readonly<Record<string, unknown>>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
+      });
+
+interface ToolSpec<Input extends z.ZodObject> {
+    readonly name: ToolName;
+    readonly title: string;
+    readonly description: string;
+    readonly input: Input;
+}
+
+/** A tool that returns one object and only reads. */
+export function readTool<Input extends z.ZodObject>(
+    spec: ToolSpec<Input> & { readonly run: (args: z.output<Input>, env: ReadEnv) => Promise<RecordOutput> },
+): Tool {
+    return {
+        kind: 'record',
+        name: spec.name,
+        title: spec.title,
+        description: spec.description,
+        access: 'read',
+        input: spec.input,
+        invoke: (args, env) => spec.run(args as z.output<Input>, { ps: env.ps, now: env.now }),
+    };
+}
+
+/**
+ * A tool that returns rows. `limit` and `cursor` are added to `filters` here, so every list
+ * tool spells and documents them identically and no tool can forget them.
+ */
+export function listTool<Filters extends z.ZodObject>(spec: {
+    readonly name: ToolName;
+    readonly title: string;
+    readonly description: string;
+    readonly filters: Filters;
+    readonly limit: { readonly default: number; readonly max: number };
+    readonly run: (args: z.output<Filters>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
+}): Tool {
+    const { default: fallback, max } = spec.limit;
+    const input = spec.filters.extend({
+        limit: z.number().int().min(1).max(max).default(fallback).describe(`Rows to return. Default ${fallback}, max ${max}.`),
+        cursor: z.string().optional().describe('next_cursor from the previous result. Keep every other argument unchanged.'),
+    });
+    return {
+        kind: 'list',
+        name: spec.name,
+        title: spec.title,
+        description: spec.description,
+        access: 'read',
+        input,
+        invoke: (args, page, env) => spec.run(args as z.output<Filters>, page, env),
+    };
+}
+
+/** The only constructor that hands out a `PsWriter`. */
+export function destructiveTool<Input extends z.ZodObject>(
+    spec: ToolSpec<Input> & { readonly run: (args: z.output<Input>, env: WriteEnv) => Promise<RecordOutput> },
+): Tool {
+    return {
+        kind: 'record',
+        name: spec.name,
+        title: spec.title,
+        description: spec.description,
+        access: 'destructive',
+        input: spec.input,
+        invoke: (args, env) => spec.run(args as z.output<Input>, env),
+    };
+}
+
+/** Hints are derived from `access`, so they cannot disagree with what the tool is allowed to do. */
+export function annotationsFor(access: Access): ToolAnnotations {
+    switch (access) {
+        case 'read':
+            return { readOnlyHint: true, openWorldHint: true };
+        case 'destructive':
+            return { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
+    }
+}
+
+export function record(
+    body: JsonObject,
+    options?: { readonly from?: Fetched<unknown>; readonly shed?: readonly string[] },
+): RecordOutput {
+    return { kind: 'record', body: compact(body), shed: options?.shed ?? [], asOfMs: options?.from?.fetchedAtMs ?? null };
+}
+
+/** Build a `ListOutput` from a fetched page: project each item, carry total, anchors and fetch time. */
+export function rows<T>(spec: {
+    readonly head: JsonObject;
+    readonly key: string;
+    readonly fetched: Fetched<Page<T>>;
+    readonly row: (item: T) => JsonObject;
+}): ListOutput {
+    const { value, fetchedAtMs } = spec.fetched;
+    return {
+        kind: 'list',
+        head: compact(spec.head),
+        key: spec.key,
+        rows: value.items.map((item) => compact(spec.row(item))),
+        total: value.total,
+        at: value.at,
+        after: value.after,
+        asOfMs: fetchedAtMs,
+    };
+}

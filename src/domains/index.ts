@@ -1,0 +1,34 @@
+/**
+ * The one list of tools and the one list of endpoints. Everything that needs "all tools"
+ * (registration, the README table, the catalog snapshot test) reads `allTools`. Everything that
+ * needs "all operations" (the coverage test) reads `allEndpoints` and `notExposed`.
+ *
+ * A test globs `src/domains/*.ts` and fails if a domain file is missing from `domains`.
+ */
+import type { Config } from '../config.js';
+import type { AnyEndpoint } from '../perfectscale/endpoint.js';
+import type { Tool } from '../tooling/tool.js';
+import * as clusters from './clusters.js';
+
+interface Domain {
+    readonly tools: readonly Tool[];
+    readonly endpoints: Readonly<Record<string, AnyEndpoint>>;
+}
+
+/** Order is the order of `tools/list` and of the README table. */
+const domains: readonly Domain[] = [clusters];
+
+export const allTools: readonly Tool[] = domains.flatMap((domain) => domain.tools);
+
+export const allEndpoints: readonly AnyEndpoint[] = domains.flatMap((domain) => Object.values(domain.endpoints));
+
+/** Operation key to the reason it has no endpoint. */
+export const notExposed: Readonly<Record<string, string>> = {};
+
+/**
+ * The tools this process registers. The single place the destructive gate is applied:
+ * a destructive tool that is not selected here is absent from `tools/list` and cannot be called.
+ */
+export function selectTools(tools: readonly Tool[], config: Pick<Config, 'allowDestructive'>): readonly Tool[] {
+    return tools.filter((tool) => tool.access === 'read' || config.allowDestructive);
+}
