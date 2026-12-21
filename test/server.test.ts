@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PROD } from './fixtures.js';
+import { CLUSTERS, PROD } from './fixtures.js';
 import { type CallResult, connect, type Harness, TEST_SECRET } from './harness.js';
 
 const MANY = Array.from({ length: 7 }, (_, i) => ({ id: String(i), uid: `00000000-0000-4000-8000-00000000000${i}`, name: `cluster-${i}-${'x'.repeat(60)}` }));
@@ -131,6 +131,7 @@ test('a 429 from upstream is honoured', async () => {
 
 test('each error-body dialect and status reaches the model as an instruction', async () => {
     const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
     const call = () => h.call('ps_get_cluster', { cluster: PROD });
     const op = 'GET /clusters/{cluster_uid}';
 
@@ -152,6 +153,7 @@ test('each error-body dialect and status reaches the model as an instruction', a
         'PerfectScale denied access (403). The tenant licence may lack the Public API (an EXPERT package feature), or the API token role is too low. Tell the user, retrying will not help.',
     );
 
+    h.fake.failNext(op, { status: 404, body: { message: 'Cluster not found' } });
     assert.equal((await call()).text, 'Not found: Cluster not found.');
 
     h.fake.failNext(op, { status: 500, body: { code: 'internal_error', retryable: false, title: 'Internal' } });
@@ -167,13 +169,14 @@ test('each error-body dialect and status reaches the model as an instruction', a
 
 test('credentials echoed by PerfectScale reach neither a result nor the log', async () => {
     const h = await connect({ echoCredentials: true });
-    h.fake.seedClusters(MANY);
+    h.fake.seedClusters([...MANY, ...CLUSTERS]);
     await h.call('ps_list_clusters');
     const token = h.fake.requests.find((request) => request.authorization !== null)?.authorization?.slice('Bearer '.length);
     assert.ok(token !== undefined && token.length > 10);
 
     h.fake.failNext('GET /clusters/{cluster_uid}', { status: 400, body: { message: 'bad request' } });
     const rejected = await h.call('ps_get_cluster', { cluster: PROD });
+    h.fake.failNext('GET /clusters/{cluster_uid}', { status: 404, body: { message: 'Cluster not found' } });
     const missing = await h.call('ps_get_cluster', { cluster: PROD });
     h.clock.advance(301_000);
     h.fake.expireTokens();

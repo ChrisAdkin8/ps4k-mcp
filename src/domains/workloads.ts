@@ -652,7 +652,7 @@ const getWorkload = readTool({
             ];
             return fail({
                 kind: 'not_found',
-                what: `cluster ${cluster.name ?? cluster.uid} has no workload with id ${args.workload_id} in the ${args.period} data`,
+                what: `cluster ${cluster.name} has no workload with id ${args.workload_id} in the ${args.period} data`,
                 hint: hints.filter(Boolean).join(' '),
             });
         }

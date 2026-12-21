@@ -41,7 +41,23 @@ test('ps_get_cluster resolves a name through the cached list and sends the perio
     assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}'), [{ path: `/clusters/${PROD}`, query: { period: '7d' }, body: null }]);
 
     await h.call('ps_get_cluster', { cluster: PROD });
-    assert.equal(h.fake.count('GET /clusters'), 1, 'a UID needs no lookup');
+    assert.equal(h.fake.count('GET /clusters'), 1, 'the UID resolves from the same cached list');
+    await h.close();
+});
+
+test('a UID of any shape resolves from the cluster list, and an unknown one is refused before any detail request', async () => {
+    const h = await withClusters();
+    const byUid = await h.call('ps_get_cluster', { cluster: PROD });
+    assert.deepEqual(byUid.json?.cluster, { uid: PROD, name: 'prod-us-east-1', cloud: 'aws', region: 'us-east-1', created_at: '2025-01-01T00:00:00Z', last_data_at: '2026-12-21T10:00:00Z' });
+    assert.deepEqual(h.fake.sent('GET /clusters/{cluster_uid}'), [{ path: `/clusters/${PROD}`, query: {}, body: null }]);
+
+    const unknown = await h.call('ps_get_cluster', { cluster: '99999999-9999-4999-8999-999999999999' });
+    assert.equal(
+        unknown.text,
+        `Not found: PerfectScale has no cluster with name or UID "99999999-9999-4999-8999-999999999999". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}).`,
+    );
+    assert.equal(h.fake.count('GET /clusters/{cluster_uid}'), 1);
+    assert.equal(h.fake.count('GET /clusters'), 1);
     await h.close();
 });
 
@@ -52,7 +68,7 @@ test('an unknown cluster name lists the known ones, and a shared name asks for a
     assert.equal(missing.isError, true);
     assert.equal(
         missing.text,
-        `Not found: PerfectScale has no cluster named "staging". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}), dev (11111111-2222-4333-8444-555555555555).`,
+        `Not found: PerfectScale has no cluster with name or UID "staging". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}), dev (11111111-2222-4333-8444-555555555555).`,
     );
     const shared = await h.call('ps_get_cluster', { cluster: 'dev' });
     assert.equal(shared.text, `2 clusters are named dev. Pass one of these UIDs as cluster: ${DEV}, 11111111-2222-4333-8444-555555555555.`);

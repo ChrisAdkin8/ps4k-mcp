@@ -149,6 +149,7 @@ test('the breakdown per cluster pages the camelCase body dialect and maps sort a
 
 test('the breakdown per workload needs cluster and namespace, and names map to the level', async () => {
     const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
     h.fake.seed('POST /realized-savings/workloads', []);
     h.fake.seed('POST /realized-savings/namespaces', []);
     const missing = await h.call('ps_realized_savings_breakdown', { group_by: 'workload', cluster: PROD });

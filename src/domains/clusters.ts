@@ -44,21 +44,25 @@ export const clusterArg = z.string().min(1).describe('Cluster name or UID. ps_li
 export interface ClusterRef {
     readonly [key: string]: string | undefined;
     readonly uid: string;
-    readonly name?: string;
+    readonly name: string;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function knownClusters(clusters: readonly Cluster[]): string {
     const shown = clusters.slice(0, 20).map((cluster) => `${cluster.name} (${cluster.uid})`);
     return shown.length === 0 ? 'PerfectScale lists no clusters for this token.' : `Known clusters: ${shown.join(', ')}.`;
 }
 
-function matchName(clusters: readonly Cluster[], ref: string): ClusterRef {
+/**
+ * A UID match wins over a name match. UIDs have no documented shape (the docs' example is
+ * `stable-us-1-simulator`), so only the list can tell a UID from a name.
+ */
+function matchCluster(clusters: readonly Cluster[], ref: string): ClusterRef {
+    const byUid = clusters.find((cluster) => cluster.uid === ref);
+    if (byUid !== undefined) return { uid: byUid.uid, name: byUid.name };
     const exact = clusters.filter((cluster) => cluster.name === ref);
     const matches = exact.length > 0 ? exact : clusters.filter((cluster) => cluster.name.toLowerCase() === ref.toLowerCase());
     const [only, ...others] = matches;
-    if (only === undefined) return fail({ kind: 'not_found', what: `PerfectScale has no cluster named "${ref}"`, hint: knownClusters(clusters) });
+    if (only === undefined) return fail({ kind: 'not_found', what: `PerfectScale has no cluster with name or UID "${ref}"`, hint: knownClusters(clusters) });
     if (others.length > 0) {
         return fail({
             kind: 'usage',
@@ -68,21 +72,16 @@ function matchName(clusters: readonly Cluster[], ref: string): ClusterRef {
     return { uid: only.uid, name: only.name };
 }
 
-/**
- * Turn what the model passed into a cluster UID. A UID costs no request, and an unknown one
- * surfaces as upstream's own 404. A name is matched against the cached cluster list.
- */
+/** Turn what the model passed into a cluster UID, matched against the cached cluster list. */
 export async function resolveCluster(ps: PsReader, ref: string): Promise<ClusterRef> {
-    if (UUID.test(ref)) return { uid: ref };
     const { value } = await ps.read(endpoints.listClusters, {});
-    return matchName(value, ref);
+    return matchCluster(value, ref);
 }
 
-/** Same rule for the tools that filter by several clusters (alerts, automation events). One cluster-list read at most. */
+/** Same rule for the tools that filter by several clusters (alerts, automation events). One cluster-list read. */
 export async function resolveClusters(ps: PsReader, refs: readonly string[]): Promise<readonly ClusterRef[]> {
-    if (refs.every((ref) => UUID.test(ref))) return refs.map((uid) => ({ uid }));
     const { value } = await ps.read(endpoints.listClusters, {});
-    return refs.map((ref) => (UUID.test(ref) ? { uid: ref } : matchName(value, ref)));
+    return refs.map((ref) => matchCluster(value, ref));
 }
 
 const listClusters = listTool({
@@ -154,7 +153,7 @@ const deleteCluster = destructiveTool({
     description:
         'Remove a cluster from PerfectScale. The Kubernetes cluster itself is untouched. This cannot be undone, and the cluster stops appearing in every other tool.',
     input: z.object({
-        cluster_uid: z.uuid().describe('UID of the cluster. Names are not accepted here.'),
+        cluster_uid: z.string().min(1).describe('UID of the cluster, as ps_list_clusters shows it. Names are not accepted here.'),
         confirm_name: z.string().min(1).describe('The exact current name of that cluster, as ps_list_clusters shows it.'),
     }),
     async run(args, { ps }) {

@@ -241,7 +241,7 @@ test('an unknown workload id suggests similar ids', async () => {
     assert.equal(result.isError, true);
     assert.equal(
         result.text,
-        `Not found: cluster ${PROD} has no workload with id payments-Deployment-ledger in the 30d data. Similar ids: payments-StatefulSet-ledger-db. Short-lived pods are collapsed in this cluster, so their ids appear only with ps_list_workloads expand_ephemeral true.`,
+        `Not found: cluster prod-us-east-1 has no workload with id payments-Deployment-ledger in the 30d data. Similar ids: payments-StatefulSet-ledger-db. Short-lived pods are collapsed in this cluster, so their ids appear only with ps_list_workloads expand_ephemeral true.`,
     );
     await h.close();
 });

@@ -59,6 +59,7 @@ test('ps_list_node_groups projects compact rows and translates the period', asyn
 
 test('walking next_cursor over a query-paged list returns every group once', async () => {
     const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
     const names = ['a', 'b', 'c', 'd', 'e'];
     h.fake.seed(OP, names.map((name) => nodeGroup(name)), { timeframe: 'P30D' });
     const seen: string[] = [];
@@ -78,6 +79,7 @@ test('walking next_cursor over a query-paged list returns every group once', asy
 
 test('ps_get_node_group returns the group as received and sheds labels and node types first', async () => {
     const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 1700, requestTimeoutMs: 60_000, cacheEntries: 32 } });
+    h.fake.seedClusters(CLUSTERS);
     h.fake.respond('GET /clusters/{clusterUid}/node-groups/{nodeGroupName}', { data: nodeGroup('karp', 'karpenter'), meta: { timeframe: 'P30D', pricingSource: 'doit' } });
     const result = await h.call('ps_get_node_group', { cluster: PROD, node_group: 'karp/pool', period: '45d' });
     assert.deepEqual(result.json?.omitted, ['labels']);

@@ -1,6 +1,6 @@
 /** Wire-shaped fixtures shared by the behaviour tests. */
 
-export const PROD = '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3';
+export const PROD = 'stable-us-1-simulator';
 export const DEV = '0b7c8d9e-1111-4b7f-9c0e-2d4b8a71e5f3';
 
 export const CLUSTERS = [

@@ -81,6 +81,7 @@ test('a filter value the syntax cannot express fails before any request', async 
 
 test('a snapshot still processing (202) says so and is not cached', async () => {
     const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
     h.fake.seed(PODS, [pod('p1', '1', 'strict_affinity')]);
     h.fake.failNext(PODS, { status: 202, body: { status: 'processing' } });
     const pending = await h.call('ps_list_unevictable_pods', { cluster: PROD });
@@ -94,18 +95,20 @@ test('a snapshot still processing (202) says so and is not cached', async () => 
 
 test('ps_get_unevictable_pod returns the pod with its reasons', async () => {
     const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
     const detail = { ...pod('p1', '0.42', 'pod_disruption_budget'), siblingPodNames: ['pod-p1b'] };
     h.fake.respond(POD, detail);
     const result = await h.call('ps_get_unevictable_pod', { cluster: PROD, pod_id: 'p1' });
     const { meta, ...body } = result.json ?? {};
-    assert.deepEqual(body, { cluster: { uid: PROD }, ...detail });
-    assert.deepEqual(meta, { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 8, resets_in_s: 60 } });
+    assert.deepEqual(body, { cluster: { uid: PROD, name: 'prod-us-east-1' }, ...detail });
+    assert.deepEqual(meta, { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } });
     assert.deepEqual(h.fake.sent(POD), [{ path: `/clusters/${PROD}/unevictable-pods/p1`, query: {}, body: null }]);
     await h.close();
 });
 
 test('ps_list_unevictable_mutes lists who muted what', async () => {
     const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
     h.fake.seed('GET /clusters/{clusterUid}/unevictable-muted-workloads', [
         { clusterUid: PROD, id: 'payments-Deployment-api', namespace: 'payments', workloadName: 'api', note: 'PDB on purpose', createdBy: 'ops@example.com', createTime: '2026-10-01T00:00:00Z', updateTime: '2026-10-01T00:00:00Z' },
     ]);
