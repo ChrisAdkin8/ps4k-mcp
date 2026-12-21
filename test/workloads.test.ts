@@ -275,6 +275,117 @@ test('a label key matches as Kubernetes spells it or as PerfectScale stores it, 
     await h.close();
 });
 
+test('a cost figure PerfectScale omits or mistypes is left out, ranks last in both directions, and is counted under missing', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const partial = workload({ namespace: 'shop', name: 'c' });
+    const [container] = partial.containers as Record<string, Record<string, Record<string, unknown>>>[];
+    h.fake.seedWorkloads(PROD, [
+        workload({ namespace: 'shop', name: 'a', cost: 100, wasted: 50, savings: 30 }),
+        workload({ namespace: 'shop', name: 'b', cost: 200, wasted: 20, savings: 10 }),
+        {
+            ...partial,
+            runningMinutes: 'n/a',
+            replicasCounts: { maxCount: 3 },
+            costAnalysis: { past30Days: { totalCost: 300, wastedCost: 'n/a', costPerHour: 0.42 }, next30Days: { costIncrease: 0, potentialSavings: 5 } },
+            containers: [
+                {
+                    ...container,
+                    resources: { current: container?.resources?.current, recommended: { cpuRequestCores: 0.5, cpuLimitCores: 1, memoryRequestMiB: 512 } },
+                    usage: { cpuCores: { p90: 0.31, p95: 0.4, p100: null }, memoryMiB: container?.usage?.memoryMiB },
+                },
+            ],
+        },
+        { ...workload({ namespace: 'batch', name: 'd' }), costAnalysis: {} },
+    ]);
+    const base = { namespace: 'shop', type: 'Deployment', automation: 'NotEnabled', policy: 'balanced' };
+    const rowA = { id: 'shop-Deployment-a', ...base, name: 'a', replicas: 2, cost_30d: 100, wasted_30d: 50, potential_savings_30d: 30 };
+    const rowB = { id: 'shop-Deployment-b', ...base, name: 'b', replicas: 2, cost_30d: 200, wasted_30d: 20, potential_savings_30d: 10 };
+    const rowC = { id: 'shop-Deployment-c', ...base, name: 'c', cost_30d: 300, potential_savings_30d: 5 };
+    const rowD = { id: 'batch-Deployment-d', ...base, namespace: 'batch', name: 'd', replicas: 2 };
+    const totals = { cost_30d: 600, wasted_30d: 70, potential_savings_30d: 45 };
+    const missing = { cost_30d: 1, wasted_30d: 2, potential_savings_30d: 1, cost_increase_30d: 1 };
+
+    const descending = await h.call('ps_list_workloads', { cluster: PROD });
+    assert.deepEqual(descending.json?.workloads, [rowA, rowB, rowD, rowC]);
+    assert.deepEqual(descending.json?.totals, totals);
+    assert.deepEqual(descending.json?.missing, missing);
+    const ascending = await h.call('ps_list_workloads', { cluster: PROD, order: 'asc' });
+    assert.deepEqual(ascending.json?.workloads, [rowB, rowA, rowD, rowC]);
+    assert.deepEqual(ids(await h.call('ps_list_workloads', { cluster: PROD, sort_by: 'total_cost', order: 'asc' })), [
+        'shop-Deployment-a',
+        'shop-Deployment-b',
+        'shop-Deployment-c',
+        'batch-Deployment-d',
+    ]);
+    assert.deepEqual(ids(await h.call('ps_list_workloads', { cluster: PROD, sort_by: 'risk', order: 'asc' })), [
+        'shop-Deployment-a',
+        'shop-Deployment-b',
+        'shop-Deployment-c',
+        'batch-Deployment-d',
+    ]);
+    const complete = await h.call('ps_list_workloads', { cluster: PROD, name_contains: 'a' });
+    assert.deepEqual([complete.json?.total, complete.json?.missing], [1, undefined]);
+
+    const grouped = await h.call('ps_summarize_workloads', { cluster: PROD });
+    assert.deepEqual(grouped.json?.groups, [
+        { key: 'shop', workloads: 3, at_risk: 0, wasteful: 0, totals, missing: { wasted_30d: 1 } },
+        {
+            key: 'batch',
+            workloads: 1,
+            at_risk: 0,
+            wasteful: 0,
+            totals: { cost_30d: 0, wasted_30d: 0, potential_savings_30d: 0 },
+            missing: { cost_30d: 1, wasted_30d: 1, potential_savings_30d: 1, cost_increase_30d: 1 },
+        },
+    ]);
+    assert.deepEqual([grouped.json?.totals, grouped.json?.missing], [totals, missing]);
+
+    const detail = (await h.call('ps_get_workload', { cluster: PROD, workload_id: 'shop-Deployment-c' })).json?.workload as Record<string, unknown>;
+    assert.deepEqual(detail.cost, { past_30d: { total: 300, per_hour: 0.42 }, next_30d: { potential_savings: 5, cost_increase: 0 } });
+    assert.deepEqual([detail.replicas, detail.running_minutes], [{ max: 3 }, undefined]);
+    const [shown] = detail.containers as Record<string, unknown>[];
+    assert.deepEqual([shown?.mem_request_mib, shown?.mem_limit_mib], [{ now: 512, rec: 512 }, { now: 512 }]);
+    assert.deepEqual(shown?.cpu_cores_used, { p90: 0.31, p95: 0.4 });
+    await h.close();
+});
+
+test('a cost field missing from every workload of a snapshot is reported as upstream drift, not as zero', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const lacking = (window: 'past30Days' | 'next30Days', field: string, names = ['a', 'b']) =>
+        names.map((name) => {
+            const row = workload({ namespace: 'shop', name });
+            const { pastPeriod: _past, nextPeriod: _next, ...cost } = row.costAnalysis as Record<string, Record<string, number>>;
+            const { [field]: _dropped, ...rest } = cost[window] ?? {};
+            return { ...row, costAnalysis: { ...cost, [window]: rest } };
+        });
+    const drift = (where: string) =>
+        `PerfectScale answered GET /clusters/{cluster_uid}/workloads in a shape this server does not understand (at ${where}). The server needs an update. Do not retry.`;
+    const cases: [ReturnType<typeof lacking>, string][] = [
+        [lacking('past30Days', 'totalCost'), '$.data[*].costAnalysis.past30Days.totalCost'],
+        [lacking('past30Days', 'wastedCost'), '$.data[*].costAnalysis.past30Days.wastedCost'],
+        [lacking('next30Days', 'potentialSavings'), '$.data[*].costAnalysis.next30Days.potentialSavings'],
+    ];
+    for (const [workloads, where] of cases) {
+        h.fake.seedWorkloads(PROD, workloads);
+        for (const tool of ['ps_list_workloads', 'ps_summarize_workloads']) {
+            const result = await h.call(tool, { cluster: PROD });
+            assert.equal(result.isError, true, `${tool} answered ${result.text.slice(0, 200)}`);
+            assert.equal(result.text, drift(where));
+        }
+    }
+
+    h.fake.seedWorkloads(PROD, [...lacking('next30Days', 'costIncrease'), ...lacking('past30Days', 'costPerHour', ['c', 'd'])]);
+    const tolerated = await h.call('ps_list_workloads', { cluster: PROD });
+    assert.deepEqual([tolerated.isError, tolerated.json?.total, tolerated.json?.missing], [false, 4, { cost_increase_30d: 2 }]);
+
+    h.fake.seedWorkloads(DEV, []);
+    const empty = await h.call('ps_list_workloads', { cluster: DEV });
+    assert.deepEqual([empty.isError, empty.json?.total, empty.json?.totals], [false, 0, { cost_30d: 0, wasted_30d: 0, potential_savings_30d: 0 }]);
+    await h.close();
+});
+
 test('the collapsed ephemeral row stays out, and expand_ephemeral asks upstream for the full list', async () => {
     const h = await seeded();
     const ranked = await h.call('ps_list_workloads', { cluster: PROD, sort_by: 'total_cost', limit: 1 });

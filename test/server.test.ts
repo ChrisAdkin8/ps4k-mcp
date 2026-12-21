@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CLUSTERS, PROD, WORKLOADS } from './fixtures.js';
+import { CLUSTERS, nodeGroup, PROD, WORKLOADS } from './fixtures.js';
 import { type CallResult, connect, type Harness, TEST_SECRET } from './harness.js';
 
 const MANY = Array.from({ length: 7 }, (_, i) => ({ id: String(i), uid: `00000000-0000-4000-8000-00000000000${i}`, name: `cluster-${i}-${'x'.repeat(60)}` }));
@@ -213,5 +213,48 @@ test('an argument a tool does not declare is refused by name, at the top level a
         assert.equal(result.text, `Input validation error: Invalid arguments for tool ${tool}: ${problem}`);
     }
     assert.equal(h.fake.requests.length, 0);
+    await h.close();
+});
+
+test('a number PerfectScale omits or mistypes is left out of the result, never reported as 0', async () => {
+    const h = await connect();
+    const [prod, dev] = CLUSTERS;
+    h.fake.seedClusters([{ ...prod, emission: { totalKgCo2e: 12.5, scope3KgCo2e: 'pending' } }, { ...dev }]);
+    const cluster = await h.call('ps_get_cluster', { cluster: PROD });
+    assert.deepEqual(cluster.json?.emission, { totalKgCo2e: 12.5 });
+
+    h.fake.respond('GET /alerts/summary', { data: { active: { resilience: 4, cost: null, waste: '9' } } });
+    assert.deepEqual((await h.call('ps_alert_summary')).json?.active, { resilience: 4 });
+
+    h.fake.seed('POST /automation/audit_logs', [
+        {
+            started_at: '2026-12-20T08:00:00Z',
+            cluster_uid: PROD,
+            workload_name: 'api',
+            container: { name: 'app', cpu: { cpuCoresRequest: 500, recommendCpuCoresRequest: 250, cpuCoresLimits: null, recommendCpuCoresLimits: 1000 }, memory: { memMiBRequest: 'n/a' } },
+        },
+    ]);
+    assert.deepEqual((await h.call('ps_list_automation_events')).json?.events, [
+        { at: '2026-12-20T08:00:00Z', cluster: PROD, workload: 'api', container: 'app', cpu_request: { before: 500, after: 250 }, cpu_limit: { after: 1000 } },
+    ]);
+
+    h.fake.seed('POST /realized-savings/clusters', [{ clusterUid: PROD, name: 'prod-us-east-1', realizedSavings: { amount: '10.00', currency: 'USD' }, cpuCoreHoursSaved: { pct: 4 } }]);
+    assert.deepEqual((await h.call('ps_realized_savings_breakdown', { group_by: 'cluster' })).json?.rows, [
+        { cluster_uid: PROD, name: 'prod-us-east-1', realized_savings: 10, cpu_core_hours_saved: { pct: 4 } },
+    ]);
+
+    const group = nodeGroup('general');
+    const recommended = (group.recommendations as { nodeTypes: Record<string, unknown>[] }).nodeTypes[0];
+    h.fake.seed('GET /clusters/{clusterUid}/node-groups', [
+        {
+            ...group,
+            nodes: { min: 2, max: 6 },
+            cpu: { requested: {}, used: { avgCores: 4.25 } },
+            recommendations: { type: 'standard', hasChanges: true, nodeTypes: [{ ...recommended, nodeCount: undefined }] },
+        },
+    ]);
+    const [row] = (await h.call('ps_list_node_groups', { cluster: PROD })).json?.node_groups as Record<string, unknown>[];
+    assert.deepEqual([row?.nodes, row?.cpu_cores_avg, row?.mem_mib_avg], [{ min: 2, max: 6 }, { used: 4.25 }, { requested: 32768, used: 20000 }]);
+    assert.deepEqual((row?.recommendation as { node_types: unknown[] }).node_types, [{ instance_type: 'm6g.xlarge', hourly_cost: 0.62, savings: 410.4, savings_pct: 47.5 }]);
     await h.close();
 });

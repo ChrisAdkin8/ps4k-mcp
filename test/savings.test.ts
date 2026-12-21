@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { resolveRange, scopeOf } from '../src/domains/savings.js';
 import { ToolError } from '../src/failure.js';
-import { CLUSTERS, DEV, PROD } from './fixtures.js';
+import { CLUSTERS, DEV, nodeGroup, PROD } from './fixtures.js';
 import { connect } from './harness.js';
 
 const usd = (amount: string | number) => ({ amount, currency: 'USD' });
@@ -178,6 +178,32 @@ test('the breakdown per workload needs cluster and namespace, and names map to t
         sortOrder: 'asc',
         startDate: '2026-11-22',
     });
+    await h.close();
+});
+
+test('money in a currency other than USD is refused, and money without a currency is read', async () => {
+    const h = await connect();
+    h.fake.seedClusters(CLUSTERS);
+    const refused = (operation: string) => `PerfectScale answered ${operation} in a shape this server does not understand (at $..currency). The server needs an update. Do not retry.`;
+
+    h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, totalCost: { amount: '1200.50', currency: 'EUR' } } });
+    const required = await h.call('ps_realized_savings_summary', { start_date: '2026-09-01', end_date: '2026-10-01' });
+    assert.equal(required.isError, true, required.text);
+    assert.equal(required.text, refused('POST /realized-savings/summary'));
+
+    h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, automatedCost: { amount: '800', currency: 'GBP' } } });
+    const optional = await h.call('ps_realized_savings_summary', { start_date: '2026-10-01', end_date: '2026-11-01' });
+    assert.equal(optional.isError, true, optional.text);
+    assert.equal(optional.text, refused('POST /realized-savings/summary'));
+
+    h.fake.seed('GET /clusters/{clusterUid}/node-groups', [{ ...nodeGroup('general'), cost: { hourly: { amount: '1.20', currency: 'EUR' } } }]);
+    const nested = await h.call('ps_list_node_groups', { cluster: PROD });
+    assert.equal(nested.isError, true, nested.text);
+    assert.equal(nested.text, refused('GET /clusters/{clusterUid}/node-groups'));
+
+    h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, totalCost: { amount: '1200.50' }, automatedCost: { amount: 800, currency: null } } });
+    const bare = await h.call('ps_realized_savings_summary', { start_date: '2026-11-01', end_date: '2026-12-01' });
+    assert.deepEqual([bare.json?.total_cost, bare.json?.automated_cost], [1200.5, 800]);
     await h.close();
 });
 
