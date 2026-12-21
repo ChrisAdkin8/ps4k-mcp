@@ -87,5 +87,38 @@
       "cluster",
       "workload_id"
     ]
+  },
+  {
+    "name": "ps_list_node_groups",
+    "title": "List node groups",
+    "description": "InfraFit node groups of a cluster with utilization, cost and a compact view of the node-type or Karpenter recommendations.",
+    "arguments": [
+      "cluster",
+      "period",
+      "has_recommendations",
+      "autoscaler",
+      "include_muted",
+      "recommendation_limit",
+      "limit",
+      "cursor"
+    ],
+    "required": [
+      "cluster"
+    ]
+  },
+  {
+    "name": "ps_get_node_group",
+    "title": "Get node group",
+    "description": "One node group in full, including recommended node types or the Karpenter change list and patched NodePool.",
+    "arguments": [
+      "cluster",
+      "node_group",
+      "period",
+      "recommendation_limit"
+    ],
+    "required": [
+      "cluster",
+      "node_group"
+    ]
   }
 ]

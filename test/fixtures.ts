@@ -110,3 +110,45 @@ export const WORKLOADS = [
     },
     { name: 'broken-without-id', namespace: 'payments' },
 ];
+
+const usd = (amount: string) => ({ amount, currency: 'USD' });
+
+/** One node group in the wire shape of the InfraFit endpoints. */
+export function nodeGroup(id: string, kind: 'standard' | 'karpenter' = 'standard'): Record<string, unknown> {
+    const stats = (unit: string, avg: number, used: number) => ({
+        requested: { [`min${unit}`]: 0, [`max${unit}`]: avg * 2, [`avg${unit}`]: avg, [`p80${unit}`]: avg, [`p95${unit}`]: avg, [`p99${unit}`]: avg, [`p999${unit}`]: avg },
+        used: { [`min${unit}`]: 0, [`max${unit}`]: used * 2, [`avg${unit}`]: used, [`p80${unit}`]: used, [`p95${unit}`]: used, [`p99${unit}`]: used, [`p999${unit}`]: used },
+    });
+    return {
+        id,
+        architectures: ['amd64'],
+        reservations: ['on_demand'],
+        autoscalerType: kind === 'karpenter' ? 'karpenter' : 'cluster_autoscaler',
+        nodes: { min: 2, max: 6, avg: 3.456 },
+        runningMinutes: 43_200,
+        pods: { capacity: 110, allocatable: 100, avgCount: 40 },
+        cost: { hourly: usd('1.20'), timeframe: usd('864.00'), idle: { total: usd('300.50'), cpu: usd('200.00'), gpu: null, mem: usd('100.50') } },
+        cpu: { ...stats('Cores', 12, 4.25), idleCores: 7.75 },
+        mem: { ...stats('MiB', 32768, 20000), idleMiB: 12768 },
+        gpu: null,
+        seen: { first: '2026-01-01T00:00:00Z', last: '2026-12-21T10:00:00Z' },
+        labels: { pool: id, description: 'y'.repeat(400) },
+        nodeTypes: [{ instanceType: 'm5.2xlarge', count: 3 }],
+        recommendations:
+            kind === 'karpenter'
+                ? {
+                      type: 'karpenter',
+                      hasChanges: true,
+                      currentConfig: { spec: { limits: { cpu: '100' } } },
+                      recommendedConfig: { spec: { limits: { cpu: '60' } } },
+                      changes: [{ id: 'c1', title: 'Allow spot capacity', path: '/spec/requirements', operation: 'add', currentValue: null, recommendedValue: 'spot', rationale: 'cheaper' }],
+                  }
+                : {
+                      type: 'standard',
+                      hasChanges: true,
+                      nodeTypes: [
+                          { id: 't1', instanceType: 'm6g.xlarge', instanceFamily: 'm6g', hourlyCost: usd('0.62'), estimatedSavings: usd('410.40'), estimatedSavingsPct: 47.5, nodeCount: 4 },
+                      ],
+                  },
+    };
+}
