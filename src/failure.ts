@@ -56,12 +56,27 @@ export function fail(failure: Failure): never {
     throw new ToolError(failure);
 }
 
-/** What the HTTP layer hands over when the status is not 2xx. `body` is parsed JSON, or `null` when it was not JSON. */
+/** What was read from an error body. `detail` is scrubbed and cut to length. */
+export interface ErrorBody {
+    readonly code: string | null;
+    readonly detail: string | null;
+    readonly retryable: boolean | null;
+}
+
+/**
+ * What a status means on one endpoint, where that is not what `failureFromUpstream` says of every
+ * endpoint. Keyed by status. A 2xx status listed here is a failure too.
+ */
+export type StatusMeanings = Readonly<Record<number, (body: ErrorBody) => Failure>>;
+
+/** An answer the HTTP layer hands over as a failure. `body` is parsed JSON, or `null` when it was not JSON. */
 export interface UpstreamError {
     readonly effect: 'read' | 'write';
     readonly status: number;
     readonly body: unknown;
     readonly retryAfterSeconds: number | null;
+    /** What the endpoint that answered declares about its statuses. */
+    readonly statuses?: StatusMeanings;
 }
 
 const MAX_DETAIL_CHARS = 600;
@@ -77,12 +92,6 @@ function fieldMessage(value: unknown): string | null {
     if (said === null) return null;
     const name = text(field);
     return name === null ? said : `${name}: ${said}`;
-}
-
-interface ErrorBody {
-    readonly code: string | null;
-    readonly detail: string | null;
-    readonly retryable: boolean | null;
 }
 
 /**
@@ -109,16 +118,24 @@ function readErrorBody(body: unknown, scrub: (text: string) => string): ErrorBod
     };
 }
 
+/** A 404. `hint` is for an endpoint that can say where a valid id comes from. */
+export function notFound(body: ErrorBody, hint: string | null): Failure {
+    return { kind: 'not_found', what: body.detail ?? 'The requested resource does not exist', hint };
+}
+
 /**
- * Normalize the three upstream error-body dialects into a `Failure`. `scrub` removes secrets
- * from the quoted detail before it is cut to length.
+ * The one place that turns the status of an answer into a `Failure`. A status means what the
+ * endpoint declares for it, and otherwise what the table here says of every endpoint. `scrub`
+ * removes secrets from the quoted detail before it is cut to length.
  */
 export function failureFromUpstream(error: UpstreamError, scrub: (text: string) => string): Failure {
     const body = readErrorBody(error.body, scrub);
     const { status } = error;
+    const declared = error.statuses?.[status];
+    if (declared !== undefined) return declared(body);
     if (status === 401) return { kind: 'credentials_rejected' };
     if (status === 403) return { kind: 'forbidden', effect: error.effect };
-    if (status === 404) return { kind: 'not_found', what: body.detail ?? 'The requested resource does not exist', hint: null };
+    if (status === 404) return notFound(body, null);
     if (status === 400 || status === 422) return { kind: 'rejected', status, code: body.code, detail: body.detail ?? '', retryable: body.retryable };
     if (status === 429) return { kind: 'throttled', retryInSeconds: error.retryAfterSeconds ?? 60 };
     // Without a word from the body, a server error or a request timeout is worth one retry. Any other 4xx will answer the same again.

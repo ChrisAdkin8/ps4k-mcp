@@ -3,7 +3,7 @@
  */
 import * as z from 'zod/v4';
 
-import { fail, ToolError } from '../failure.js';
+import { fail, notFound } from '../failure.js';
 import { compact, type JsonObject } from '../json.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, jsonDocument, measurement, paged, pageOf, read, shape, SNAKE_BODY } from '../perfectscale/endpoint.js';
@@ -150,7 +150,12 @@ export const endpoints = {
         parse: dataOf(z.record(z.string(), z.array(z.unknown()).catch([]))),
     }),
     listRules: read({ method: 'GET', path: '/alerts/rules', parse: dataOf(z.array(ruleInfoSchema)) }),
-    getRule: read({ method: 'GET', path: '/alerts/rules/{id}', parse: dataOf(z.looseObject({ name: z.string() }).and(jsonDocument)) }),
+    getRule: read({
+        method: 'GET',
+        path: '/alerts/rules/{id}',
+        statuses: { 404: (body) => notFound(body, 'Pass an id from ps_list_alert_rules.') },
+        parse: dataOf(z.looseObject({ name: z.string() }).and(jsonDocument)),
+    }),
 };
 
 const VALUE_ENUMS: Partial<Record<FilterField, readonly [string, ...string[]]>> = {
@@ -320,10 +325,7 @@ const getRule = readTool({
     description: 'Full configuration of one alert rule: targets, period, threshold and notification channels.',
     input: z.object({ rule_id: z.guid().describe('The id of a row from ps_list_alert_rules.') }),
     async run(args, { ps }) {
-        const fetched = await ps.read(endpoints.getRule, { path: { id: args.rule_id } }).catch((error: unknown) => {
-            if (error instanceof ToolError && error.failure.kind === 'not_found') fail({ ...error.failure, hint: 'Pass an id from ps_list_alert_rules.' });
-            throw error;
-        });
+        const fetched = await ps.read(endpoints.getRule, { path: { id: args.rule_id } });
         return record({}, { from: fetched, received: { rule: fetched.value }, identity: ['rule.id', 'rule.name'] });
     },
 });

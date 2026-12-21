@@ -5,9 +5,9 @@
  */
 import * as z from 'zod/v4';
 
-import { fail, ToolError } from '../failure.js';
+import { fail, type StatusMeanings } from '../failure.js';
 import { compact, type JsonObject } from '../json.js';
-import { bodyOf, CAMEL_QUERY, jsonDocument, money, paged, pageOf, read, shape, type UpstreamResponse } from '../perfectscale/endpoint.js';
+import { bodyOf, CAMEL_QUERY, jsonDocument, money, paged, pageOf, read, shape } from '../perfectscale/endpoint.js';
 import { listTool, readTool, record, rows, type Tool } from '../tooling/tool.js';
 import { resolveCluster } from './clusters.js';
 import { clusterArg, order, type Order, workloadLabel } from './shared.js';
@@ -50,26 +50,17 @@ const mutedWorkloadSchema = z.looseObject({
     createTime: z.string().catch(''),
 });
 
-/** A `202` means the snapshot exists and is still being processed. It is reported as kind `not_ready`, and the client does not cache it. */
-function whenReady<Out>(parse: (response: UpstreamResponse) => Out): (response: UpstreamResponse) => Out {
-    return (response) => (response.status === 202 ? fail({ kind: 'not_ready', what: 'unevictable-pods snapshot' }) : parse(response));
-}
+const SNAPSHOT = 'unevictable-pods snapshot';
 
 /**
- * On the pod endpoints a 422 means the snapshot exists and its processing failed. The docs give
- * it no other meaning there, and bad parameters are a 400, so it is not an argument problem.
+ * What the two pod endpoints say about the snapshot they read. A 202 means the snapshot exists
+ * and is still being processed. A 422 means its processing failed. The docs give a 422 no other
+ * meaning there, and bad parameters are a 400, so it is not an argument problem.
  */
-async function orNotProcessed<T>(reading: Promise<T>): Promise<T> {
-    try {
-        return await reading;
-    } catch (error) {
-        if (error instanceof ToolError && error.failure.kind === 'rejected' && error.failure.status === 422) {
-            const { code, detail, retryable } = error.failure;
-            fail({ kind: 'not_processed', what: 'unevictable-pods snapshot', code, detail, retryable });
-        }
-        throw error;
-    }
-}
+const snapshotStatuses: StatusMeanings = {
+    202: () => ({ kind: 'not_ready', what: SNAPSHOT }),
+    422: ({ code, detail, retryable }) => ({ kind: 'not_processed', what: SNAPSHOT, code, detail: detail ?? '', retryable }),
+};
 
 type Mute = 'exclude' | 'include' | 'only';
 
@@ -79,12 +70,14 @@ export const endpoints = {
         path: '/clusters/{clusterUid}/unevictable-pods',
         dialect: CAMEL_QUERY,
         query: shape<{ filter?: string; mute?: Mute; sortBy?: 'blockedCostHourly'; sortOrder?: Order }>(),
-        parse: whenReady(pageOf(podRowSchema, snapshotMetaSchema)),
+        statuses: snapshotStatuses,
+        parse: pageOf(podRowSchema, snapshotMetaSchema),
     }),
     getPod: read({
         method: 'GET',
         path: '/clusters/{clusterUid}/unevictable-pods/{podUid}',
-        parse: whenReady(bodyOf(z.looseObject({ id: z.string(), name: z.string() }).and(jsonDocument))),
+        statuses: snapshotStatuses,
+        parse: bodyOf(z.looseObject({ id: z.string(), name: z.string() }).and(jsonDocument)),
     }),
     mutedWorkloads: paged({
         method: 'GET',
@@ -173,12 +166,10 @@ const listPods = listTool({
     async run(args, page, { ps }) {
         const filter = filterExpression(args);
         const cluster = await resolveCluster(ps, args.cluster);
-        const fetched = await orNotProcessed(
-            ps.readPage(
-                endpoints.listPods,
-                { path: { clusterUid: cluster.uid }, query: { filter, mute: args.muted, sortBy: 'blockedCostHourly', sortOrder: args.order } },
-                page,
-            ),
+        const fetched = await ps.readPage(
+            endpoints.listPods,
+            { path: { clusterUid: cluster.uid }, query: { filter, mute: args.muted, sortBy: 'blockedCostHourly', sortOrder: args.order } },
+            page,
         );
         const { extra } = fetched.value;
         return rows({
@@ -200,7 +191,7 @@ const getPod = readTool({
     }),
     async run(args, { ps }) {
         const cluster = await resolveCluster(ps, args.cluster);
-        const fetched = await orNotProcessed(ps.read(endpoints.getPod, { path: { clusterUid: cluster.uid, podUid: args.pod_id } }));
+        const fetched = await ps.read(endpoints.getPod, { path: { clusterUid: cluster.uid, podUid: args.pod_id } });
         // The shed list names what the model needs least. Reasons and remediation are not on it, so they go only when the pod is still too large without those keys.
         return record(
             { cluster },

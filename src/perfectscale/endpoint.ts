@@ -12,6 +12,8 @@
  */
 import * as z from 'zod/v4';
 
+import type { StatusMeanings } from '../failure.js';
+
 /** A non-error response as the HTTP layer hands it over. `body` is parsed JSON, or `null` when there was none. */
 export interface UpstreamResponse {
     readonly status: number;
@@ -56,6 +58,8 @@ interface EndpointBase<Path extends string, Query, Body> {
     readonly path: Path;
     /** Type-level only. Never set. */
     readonly types?: { readonly query: Query; readonly body: Body };
+    /** What a status means on this endpoint, where that is not what it means on every endpoint. The client applies it. */
+    readonly statuses?: StatusMeanings;
 }
 
 export interface ReadEndpoint<Path extends string, Query, Body, Out> extends EndpointBase<Path, Query, Body> {
@@ -99,6 +103,7 @@ export function read<Path extends string, Out, Query = undefined, Body = undefin
     readonly path: Path;
     readonly query?: TypeOf<Query>;
     readonly body?: TypeOf<Body>;
+    readonly statuses?: StatusMeanings;
     readonly parse: (response: UpstreamResponse) => Out;
 }): ReadEndpoint<Path, Query, Body, Out> {
     return { ...spec, effect: 'read', paging: null };
@@ -115,6 +120,7 @@ export function paged<Path extends string, Item, Extra, Query = undefined, Body 
     /** Declared without the size and token fields. `readPage` adds them where the dialect says. */
     readonly query?: TypeOf<Query>;
     readonly body?: TypeOf<Body>;
+    readonly statuses?: StatusMeanings;
     readonly parse: (response: UpstreamResponse) => UpstreamPage<Item, Extra>;
 }): PagedEndpoint<Path, Query, Body, Item, Extra> {
     return { ...spec, effect: 'read', paging: spec.dialect, maxPageSize: spec.maxPageSize ?? DEFAULT_MAX_PAGE_SIZE };
@@ -125,6 +131,7 @@ export function write<Path extends string, Out, Query = undefined, Body = undefi
     readonly path: Path;
     readonly query?: TypeOf<Query>;
     readonly body?: TypeOf<Body>;
+    readonly statuses?: StatusMeanings;
     readonly parse: (response: UpstreamResponse) => Out;
 }): WriteEndpoint<Path, Query, Body, Out> {
     return { ...spec, effect: 'write', paging: null };

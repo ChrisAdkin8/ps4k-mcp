@@ -13,7 +13,7 @@
 import * as z from 'zod/v4';
 
 import { type Policy, Secret, type Upstream } from '../config.js';
-import { type Failure, fail, failureFromUpstream } from '../failure.js';
+import { type Failure, fail, failureFromUpstream, type StatusMeanings } from '../failure.js';
 import type { Logger, Redactor } from '../log.js';
 import type { Page, PageRequest } from '../paging.js';
 import {
@@ -129,6 +129,7 @@ interface Outbound {
     readonly url: URL;
     readonly body: string | null;
     readonly effect: 'read' | 'write';
+    readonly statuses: StatusMeanings;
 }
 
 interface CacheEntry {
@@ -281,13 +282,14 @@ export class PerfectScale implements PsWriter {
         const url = new URL(this.#deps.upstream.baseUrl.href.replace(/\/+$/, '') + path);
         for (const [name, value] of sortedEntries(input.query)) url.searchParams.set(name, String(value));
         const body = input.body === undefined ? null : JSON.stringify(Object.fromEntries(sortedEntries(input.body)));
-        return { operation: operationOf(endpoint), method: endpoint.method, url, body, effect: endpoint.effect };
+        return { operation: operationOf(endpoint), method: endpoint.method, url, body, effect: endpoint.effect, statuses: endpoint.statuses ?? {} };
     }
 
     /**
-     * Send one request, auth included, and return its 2xx answer. A data request carries the
-     * access token and is retried once with a fresh one after a 401. A 429 is retried once when
-     * the budget reopens before the call's deadline. Any other answer fails.
+     * Send one request, auth included, and return its answer: a 2xx that the endpoint does not
+     * declare as a failure. A data request carries the access token and is retried once with a
+     * fresh one after a 401. A 429 is retried once when the budget reopens before the call's
+     * deadline. Any other answer fails.
      */
     async #send(outbound: Outbound, call: CallState): Promise<UpstreamResponse> {
         const isAuth = outbound.operation === AUTH_OPERATION;
@@ -296,7 +298,7 @@ export class PerfectScale implements PsWriter {
         for (;;) {
             const token = isAuth ? null : await this.#currentToken(call);
             const response = await this.#exchange(outbound, token === null ? {} : { authorization: `Bearer ${token.reveal()}` }, call);
-            if (response.status >= 200 && response.status < 300) return response;
+            if (response.status >= 200 && response.status < 300 && outbound.statuses[response.status] === undefined) return response;
             if (response.status === 401 && token !== null && !refreshed) {
                 refreshed = true;
                 if (this.#token.kind === 'ready' && this.#token.token === token) {
@@ -314,7 +316,13 @@ export class PerfectScale implements PsWriter {
                 isAuth
                     ? authFailure(response.status, retryAfterSeconds)
                     : failureFromUpstream(
-                          { effect: outbound.effect, status: response.status, body: response.body, retryAfterSeconds: response.status === 429 ? retryAfterSeconds : null },
+                          {
+                              effect: outbound.effect,
+                              status: response.status,
+                              body: response.body,
+                              retryAfterSeconds: response.status === 429 ? retryAfterSeconds : null,
+                              statuses: outbound.statuses,
+                          },
                           this.#deps.redactor.scrub,
                       ),
             );
