@@ -83,6 +83,25 @@ interface ToolSpec<Input extends z.ZodObject> {
     readonly input: Input;
 }
 
+/**
+ * `schema` with every object in it refusing keys it does not name. A misspelled argument is
+ * then an input error that names the key, where a plain `z.object` would drop it and answer
+ * with unfiltered data. `z.record` is a free-form map and stays open.
+ *
+ * Every constructor below passes its input through here, so a tool cannot opt out.
+ * Each clone keeps the original as its parent, which is where zod finds the `.describe()` text.
+ */
+function closed<S extends z.core.$ZodType>(schema: S): S {
+    if (schema instanceof z.ZodObject) {
+        const shape = Object.fromEntries(Object.entries(schema.def.shape).map(([key, value]) => [key, closed(value)]));
+        return schema.clone({ ...schema.def, shape, catchall: z.never() }, { parent: true });
+    }
+    if (schema instanceof z.ZodArray) return schema.clone({ ...schema.def, element: closed(schema.def.element) }, { parent: true });
+    if (schema instanceof z.ZodOptional) return schema.clone({ ...schema.def, innerType: closed(schema.def.innerType) }, { parent: true });
+    if (schema instanceof z.ZodDefault) return schema.clone({ ...schema.def, innerType: closed(schema.def.innerType) }, { parent: true });
+    return schema;
+}
+
 /** A tool that returns one object and only reads. */
 export function readTool<Input extends z.ZodObject>(
     spec: ToolSpec<Input> & { readonly run: (args: z.output<Input>, env: ReadEnv) => Promise<RecordOutput> },
@@ -93,7 +112,7 @@ export function readTool<Input extends z.ZodObject>(
         title: spec.title,
         description: spec.description,
         access: 'read',
-        input: spec.input,
+        input: closed(spec.input),
         invoke: (args, env) => spec.run(args as z.output<Input>, { ps: env.ps, now: env.now }),
     };
 }
@@ -111,10 +130,12 @@ export function listTool<Filters extends z.ZodObject>(spec: {
     readonly run: (args: z.output<Filters>, page: PageRequest, env: ReadEnv) => Promise<ListOutput>;
 }): Tool {
     const { default: fallback, max } = spec.limit;
-    const input = spec.filters.extend({
-        limit: z.number().int().min(1).max(max).default(fallback).describe(`Rows to return. Default ${fallback}, max ${max}.`),
-        cursor: z.string().optional().describe('next_cursor from the previous result. Keep every other argument unchanged.'),
-    });
+    const input = closed(
+        spec.filters.extend({
+            limit: z.number().int().min(1).max(max).default(fallback).describe(`Rows to return. Default ${fallback}, max ${max}.`),
+            cursor: z.string().optional().describe('next_cursor from the previous result. Keep every other argument unchanged.'),
+        }),
+    );
     return {
         kind: 'list',
         name: spec.name,
@@ -136,7 +157,7 @@ export function destructiveTool<Input extends z.ZodObject>(
         title: spec.title,
         description: spec.description,
         access: 'destructive',
-        input: spec.input,
+        input: closed(spec.input),
         invoke: (args, env) => spec.run(args as z.output<Input>, env),
     };
 }
