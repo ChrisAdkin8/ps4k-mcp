@@ -93,7 +93,7 @@ test('a cluster the live list does not name is refused with the known clusters, 
     assert.equal(h.fake.count(OP), 0);
 
     const live = await h.call('ps_list_automation_events', { cluster: ['prod-us-east-1', twin] });
-    assert.deepEqual([live.json?.returned, live.json?.unresolved_clusters], [1, undefined]);
+    assert.equal(live.json?.returned, 1);
     assert.deepEqual(h.fake.sent(OP), [{ path: '/automation/audit_logs', query: {}, body: { cluster_uids: [PROD, twin], page_size: 50 } }]);
     await h.close();
 });

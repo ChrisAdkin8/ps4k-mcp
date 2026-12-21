@@ -150,9 +150,9 @@ test('alert filters refuse a cluster the live list does not name, in filters, in
     assert.deepEqual([h.fake.count('POST /alerts'), h.fake.count('POST /alerts/facets')], [0, 0]);
 
     const excluded = await h.call('ps_list_alerts', { exclude: { cluster: ['dev'] } });
-    assert.deepEqual([excluded.json?.total, excluded.json?.unresolved_clusters], [1, undefined]);
+    assert.equal(excluded.json?.total, 1);
     const values = await h.call('ps_list_alert_filter_values', { field: 'namespace', filters: { cluster: ['dev'] } });
-    assert.deepEqual([values.json?.values, values.json?.unresolved_clusters], [[{ value: 'payments' }], undefined]);
+    assert.deepEqual(values.json?.values, [{ value: 'payments' }]);
     assert.deepEqual(h.fake.sent('POST /alerts')[0]?.body, { page_size: 25, sort: { by: 'created_at', direction: 'desc' }, excluded_filters: { cluster_uid: [DEV] } });
     assert.deepEqual(h.fake.sent('POST /alerts/facets')[0]?.body, { selected: { cluster_uid: [DEV] } });
     await h.close();

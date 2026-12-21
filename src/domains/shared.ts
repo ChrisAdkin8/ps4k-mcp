@@ -5,15 +5,15 @@
  */
 import * as z from 'zod/v4';
 
-/** One cluster, for a tool that addresses it in the URL path. `resolveCluster` turns it into a UID. */
+/** One cluster that a tool needs. `resolveCluster` turns it into a UID. */
 export const clusterArg = z.string().min(1).describe('Cluster name or UID. ps_list_clusters shows both.');
 
-/** One cluster as an optional scope in a request body. `scopeCluster` turns it into a UID. */
+/** One cluster as an optional scope. `resolveCluster` turns it into a UID. */
 export function optionalClusterArg(when: string) {
     return z.string().optional().describe(`Cluster name or UID. ${when}`);
 }
 
-/** Clusters as an optional filter in a request body. `scopeClusters` turns them into UIDs. */
+/** Clusters as an optional filter. `resolveClusters` turns them into UIDs. */
 export function clustersArg(maxItems?: number) {
     const list = z.array(z.string());
     return (maxItems === undefined ? list : list.max(maxItems)).optional().describe('Cluster names or UIDs.');

@@ -5,7 +5,6 @@
 import * as z from 'zod/v4';
 
 import { fail } from '../failure.js';
-import type { JsonObject } from '../json.js';
 import type { PsReader } from '../perfectscale/client.js';
 import { dataOf, lenientArray, measurement, noBody, read, shape, write } from '../perfectscale/endpoint.js';
 import { destructiveTool, listTool, readTool, record, rows, type Tool, unpaged } from '../tooling/tool.js';
@@ -72,38 +71,33 @@ function findCluster(clusters: readonly Cluster[], ref: string): ClusterRef | nu
     return { uid: only.uid, name: only.name };
 }
 
+function liveCluster(clusters: readonly Cluster[], ref: string): ClusterRef {
+    return findCluster(clusters, ref) ?? fail({ kind: 'not_found', what: `PerfectScale has no cluster with name or UID "${ref}"`, hint: knownClusters(clusters) });
+}
+
 /**
- * For a tool that addresses the cluster in the URL path. The reference must be a live cluster,
- * so a misspelled name is refused here with the known clusters, before any request.
+ * The reference must be a live cluster, wherever the tool sends it. A misspelled name is refused
+ * here with the known clusters, before any request.
  */
 export async function resolveCluster(ps: PsReader, ref: string): Promise<ClusterRef> {
     const { value } = await ps.read(endpoints.listClusters, {});
-    return findCluster(value, ref) ?? fail({ kind: 'not_found', what: `PerfectScale has no cluster with name or UID "${ref}"`, hint: knownClusters(value) });
+    return liveCluster(value, ref);
 }
 
-/** A cluster reference in a request body: the live cluster it names, or the reference itself as a UID when the list does not know it. */
-export type ScopedCluster = ClusterRef | { readonly uid: string; readonly name?: undefined };
+/** `resolveCluster` for several references. One cluster-list read. */
+export async function resolveClusters(ps: PsReader, refs: readonly string[]): Promise<readonly ClusterRef[]> {
+    const { value } = await ps.read(endpoints.listClusters, {});
+    return refs.map((ref) => liveCluster(value, ref));
+}
 
 /**
- * For a tool that sends the cluster as a filter or scope in a request body. A reference the
- * live list does not know is sent unchanged as a UID and PerfectScale answers for it, because
- * realized savings still reports clusters that were deleted and are no longer listed.
+ * Each reference with the live cluster it names, or with `null` when the list knows it neither
+ * as a UID nor as a name. One cluster-list read. Only the realized savings clusters table may
+ * send such a reference on, because only that table still reports deleted clusters.
  */
-export async function scopeCluster(ps: PsReader, ref: string): Promise<ScopedCluster> {
+export async function findClusters(ps: PsReader, refs: readonly string[]): Promise<readonly (readonly [ref: string, cluster: ClusterRef | null])[]> {
     const { value } = await ps.read(endpoints.listClusters, {});
-    return findCluster(value, ref) ?? { uid: ref };
-}
-
-/** `scopeCluster` for several references. One cluster-list read. */
-export async function scopeClusters(ps: PsReader, refs: readonly string[]): Promise<readonly ScopedCluster[]> {
-    const { value } = await ps.read(endpoints.listClusters, {});
-    return refs.map((ref) => findCluster(value, ref) ?? { uid: ref });
-}
-
-/** Spread into a result head. Tells the model which references matched no live cluster and were sent as UIDs. */
-export function unresolvedClusters(scoped: readonly ScopedCluster[]): JsonObject {
-    const unresolved = scoped.filter((cluster) => cluster.name === undefined).map((cluster) => cluster.uid);
-    return unresolved.length === 0 ? {} : { unresolved_clusters: unresolved };
+    return refs.map((ref) => [ref, findCluster(value, ref)]);
 }
 
 const listClusters = listTool({
