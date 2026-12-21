@@ -462,13 +462,6 @@ function missingFigures(list: readonly Workload[]): JsonObject | undefined {
     return Object.values(missing).some((count) => count !== undefined) ? missing : undefined;
 }
 
-/** `namespace`, `type`, `automation`, `indicator`, or `label:<key>`. Anything else fails with kind `usage`. */
-export function parseGroupBy(text: string): GroupBy {
-    if (text === 'namespace' || text === 'type' || text === 'automation' || text === 'indicator') return { by: text };
-    if (text.startsWith('label:') && text.length > 'label:'.length) return { by: 'label', key: text.slice('label:'.length) };
-    return fail({ kind: 'usage', message: `group_by must be namespace, type, automation, indicator or label:<key>, not ${text}.` });
-}
-
 const NONE = '(none)';
 
 function groupKeys(workload: Workload, groupBy: GroupBy): readonly string[] {
@@ -724,7 +717,18 @@ const summarizeWorkloads = listTool({
             .string()
             .regex(/^(namespace|type|automation|indicator|label:.+)$/)
             .default('namespace')
-            .describe('namespace, type, automation, indicator, or label:<key> to group by the value of a Kubernetes label.'),
+            .describe('namespace, type, automation, indicator, or label:<key> to group by the value of a Kubernetes label.')
+            .transform((text): GroupBy => {
+                switch (text) {
+                    case 'namespace':
+                    case 'type':
+                    case 'automation':
+                    case 'indicator':
+                        return { by: text };
+                    default:
+                        return { by: 'label', key: text.slice('label:'.length) };
+                }
+            }),
         ...filterArgs,
         ...rankArgs,
     }),
@@ -732,7 +736,7 @@ const summarizeWorkloads = listTool({
     async run(args, page, { ps }) {
         const { cluster, fetched } = await loadSnapshot(ps, args);
         const snapshot = fetched.value;
-        const groupBy = parseGroupBy(args.group_by);
+        const groupBy = args.group_by;
         requireLabelKeys(snapshot.list, [...Object.keys(args.labels ?? {}), ...(groupBy.by === 'label' ? [groupBy.key] : [])]);
         const matched = matchWorkloads(snapshot.list, args);
         const groups = groupWorkloads(matched, groupBy, args.sort_by, args.order);
@@ -740,7 +744,7 @@ const summarizeWorkloads = listTool({
             head: {
                 cluster,
                 period: args.period,
-                group_by: args.group_by,
+                group_by: groupBy.by === 'label' ? `label:${groupBy.key}` : groupBy.by,
                 sort: sortLabel(args.sort_by, args.order),
                 ...snapshotHead(snapshot),
                 matched_workloads: matched.length,

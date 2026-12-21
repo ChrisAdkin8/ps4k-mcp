@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { groupWorkloads, matchWorkloads, parseGroupBy, parseSnapshot, rankWorkloads, totalWorkloads } from '../src/domains/workloads.js';
-import { ToolError } from '../src/failure.js';
+import { groupWorkloads, matchWorkloads, parseSnapshot, rankWorkloads, totalWorkloads } from '../src/domains/workloads.js';
 import { CLUSTERS, DEV, PROD, workload, WORKLOADS } from './fixtures.js';
 import { connect, type Harness } from './harness.js';
 
@@ -632,7 +631,7 @@ test('the snapshot reads every documented field variant', () => {
     assert.deepEqual(byName.list[0]?.containers.map((container) => container.name), ['from-key', 'own-name']);
 });
 
-test('the pure reductions rank stably, total, and reject an unknown grouping', () => {
+test('the pure reductions rank stably, total and group', () => {
     const { list } = parseSnapshot({
         status: 200,
         body: { data: [workload({ namespace: 'a', name: 'b', wasted: 5 }), workload({ namespace: 'a', name: 'a', wasted: 5 }), workload({ namespace: 'b', name: 'c', wasted: 9 })] },
@@ -640,8 +639,6 @@ test('the pure reductions rank stably, total, and reject an unknown grouping', (
     assert.deepEqual(rankWorkloads(list, 'wasted_cost', undefined).map((w) => w.id), ['b-Deployment-c', 'a-Deployment-a', 'a-Deployment-b']);
     assert.deepEqual(totalWorkloads(matchWorkloads(list, { namespace: ['a'], min_severity: 1 })), { cost_30d: 200, wasted_30d: 10, potential_savings_30d: 10 });
     assert.deepEqual(groupWorkloads(list, { by: 'namespace' }, 'name', undefined).map((group) => group.key), ['a', 'b']);
-    assert.throws(() => parseGroupBy('label:'), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
-    assert.deepEqual(parseGroupBy('label:app.kubernetes.io/name'), { by: 'label', key: 'app.kubernetes.io/name' });
 });
 
 test('grouping 100,000 workloads into one group takes time in proportion to their number', () => {
