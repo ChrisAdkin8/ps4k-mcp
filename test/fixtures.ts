@@ -4,7 +4,15 @@ export const PROD = 'stable-us-1-simulator';
 export const DEV = '0b7c8d9e-1111-4b7f-9c0e-2d4b8a71e5f3';
 
 export const CLUSTERS = [
-    { id: '1', uid: PROD, name: 'prod-us-east-1', cloud: 'aws', region: 'us-east-1', createdAt: '2025-01-01T00:00:00Z', lastTransmittedAt: '2026-12-21T10:00:00Z' },
+    {
+        id: '1',
+        uid: PROD,
+        name: 'prod-us-east-1',
+        cloud: 'aws',
+        region: 'us-east-1',
+        createdAt: '2025-01-01T00:00:00Z',
+        lastTransmittedAt: '2026-12-21T10:00:00Z',
+    },
     { id: '2', uid: DEV, name: 'dev', cloud: 'gcp', region: null, createdAt: '2025-02-01T00:00:00Z', lastTransmittedAt: '2026-12-21T09:00:00Z' },
 ];
 
@@ -102,7 +110,15 @@ export const WORKLOADS = [
         policy: 'extraHeadroom',
         labels: { label_team: 'payments' },
     }),
-    workload({ namespace: 'payments', name: 'fraud-worker', cost: 150, wasted: 12, savings: 8, indicators: [['OOM', 'risk', 3]], labels: { label_team: 'risk' } }),
+    workload({
+        namespace: 'payments',
+        name: 'fraud-worker',
+        cost: 150,
+        wasted: 12,
+        savings: 8,
+        indicators: [['OOM', 'risk', 3]],
+        labels: { label_team: 'risk' },
+    }),
     workload({
         namespace: 'platform',
         name: 'ingress',
@@ -127,8 +143,24 @@ const usd = (amount: string) => ({ amount, currency: 'USD' });
 /** One node group in the wire shape of the InfraFit endpoints. */
 export function nodeGroup(id: string, kind: 'standard' | 'karpenter' = 'standard'): Record<string, unknown> {
     const stats = (unit: string, avg: number, used: number) => ({
-        requested: { [`min${unit}`]: 0, [`max${unit}`]: avg * 2, [`avg${unit}`]: avg, [`p80${unit}`]: avg, [`p95${unit}`]: avg, [`p99${unit}`]: avg, [`p999${unit}`]: avg },
-        used: { [`min${unit}`]: 0, [`max${unit}`]: used * 2, [`avg${unit}`]: used, [`p80${unit}`]: used, [`p95${unit}`]: used, [`p99${unit}`]: used, [`p999${unit}`]: used },
+        requested: {
+            [`min${unit}`]: 0,
+            [`max${unit}`]: avg * 2,
+            [`avg${unit}`]: avg,
+            [`p80${unit}`]: avg,
+            [`p95${unit}`]: avg,
+            [`p99${unit}`]: avg,
+            [`p999${unit}`]: avg,
+        },
+        used: {
+            [`min${unit}`]: 0,
+            [`max${unit}`]: used * 2,
+            [`avg${unit}`]: used,
+            [`p80${unit}`]: used,
+            [`p95${unit}`]: used,
+            [`p99${unit}`]: used,
+            [`p999${unit}`]: used,
+        },
     });
     return {
         id,
@@ -152,13 +184,31 @@ export function nodeGroup(id: string, kind: 'standard' | 'karpenter' = 'standard
                       hasChanges: true,
                       currentConfig: { spec: { limits: { cpu: '100' } } },
                       recommendedConfig: { spec: { limits: { cpu: '60' } } },
-                      changes: [{ id: 'c1', title: 'Allow spot capacity', path: '/spec/requirements', operation: 'add', currentValue: null, recommendedValue: 'spot', rationale: 'cheaper' }],
+                      changes: [
+                          {
+                              id: 'c1',
+                              title: 'Allow spot capacity',
+                              path: '/spec/requirements',
+                              operation: 'add',
+                              currentValue: null,
+                              recommendedValue: 'spot',
+                              rationale: 'cheaper',
+                          },
+                      ],
                   }
                 : {
                       type: 'standard',
                       hasChanges: true,
                       nodeTypes: [
-                          { id: 't1', instanceType: 'm6g.xlarge', instanceFamily: 'm6g', hourlyCost: usd('0.62'), estimatedSavings: usd('410.40'), estimatedSavingsPct: 47.5, nodeCount: 4 },
+                          {
+                              id: 't1',
+                              instanceType: 'm6g.xlarge',
+                              instanceFamily: 'm6g',
+                              hourlyCost: usd('0.62'),
+                              estimatedSavings: usd('410.40'),
+                              estimatedSavingsPct: 47.5,
+                              nodeCount: 4,
+                          },
                       ],
                   },
     };

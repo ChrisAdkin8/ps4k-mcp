@@ -40,20 +40,27 @@ export function staticTokenVerifier(expected: Secret): OAuthTokenVerifier {
     const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
     const expectedDigest = digest(expected.reveal());
     return {
-        async verifyAccessToken(token) {
-            if (!timingSafeEqual(digest(token), expectedDigest)) throw new OAuthError(OAuthErrorCode.InvalidToken, 'Invalid token');
+        verifyAccessToken(token) {
+            if (!timingSafeEqual(digest(token), expectedDigest)) return Promise.reject(new OAuthError(OAuthErrorCode.InvalidToken, 'Invalid token'));
             // The SDK gate rejects a token without expiresAt and compares it with the wall clock, so it is real time and never an injected clock.
             // The real token is not copied, so it cannot travel further.
-            return { token: '[static]', clientId: 'operator', scopes: [], expiresAt: Math.floor(Date.now() / 1000) + 3600 };
+            return Promise.resolve({ token: '[static]', clientId: 'operator', scopes: [], expiresAt: Math.floor(Date.now() / 1000) + 3600 });
         },
     };
 }
 
 type Gate = (request: Request) => Promise<AuthInfo | Response>;
 
-const LOCAL_CALLER: AuthInfo = { token: '', clientId: 'local', scopes: [] };
+/** A caller that this server did not authenticate: on loopback without a token, or authenticated by the declared proxy. */
+const LOOPBACK_CALLER: AuthInfo = { token: '', clientId: 'loopback', scopes: [] };
+const PROXY_CALLER: AuthInfo = { token: '', clientId: 'proxy', scopes: [] };
 
-export function createHttpHandler(exposure: HttpExposure, factory: McpServerFactory, deps: { log: Logger }): HttpHandler {
+/**
+ * `/healthz` says the process serves HTTP. `/readyz` also says whether tool calls can work: it
+ * answers 503 once PerfectScale has refused the configured credentials. Neither sends a request
+ * upstream, because each would cost one of the few requests a minute.
+ */
+export function createHttpHandler(exposure: HttpExposure, factory: McpServerFactory, deps: { log: Logger; ready: () => boolean }): HttpHandler {
     const mcp = createMcpHandler(factory, {
         // No tool emits progress, so a single JSON body is always enough and proxies need no SSE support.
         responseMode: 'json',
@@ -62,7 +69,8 @@ export function createHttpHandler(exposure: HttpExposure, factory: McpServerFact
     });
 
     const token = bearerTokenOf(exposure);
-    const gate: Gate = token === null ? async () => LOCAL_CALLER : requireBearerAuth({ verifier: staticTokenVerifier(token) });
+    const unchecked = exposure.kind === 'loopback' ? LOOPBACK_CALLER : PROXY_CALLER;
+    const gate: Gate = token === null ? () => Promise.resolve(unchecked) : requireBearerAuth({ verifier: staticTokenVerifier(token) });
     const loopback = exposure.kind === 'loopback';
     const allowedHosts = localhostAllowedHostnames();
     const allowedOrigins = localhostAllowedOrigins();
@@ -71,6 +79,9 @@ export function createHttpHandler(exposure: HttpExposure, factory: McpServerFact
         async fetch(request) {
             const path = new URL(request.url).pathname;
             if (path === '/healthz') return new Response('ok');
+            if (path === '/readyz') {
+                return deps.ready() ? new Response('ok') : new Response('PerfectScale refused the configured credentials', { status: 503 });
+            }
             if (path !== '/mcp') return new Response('Not found', { status: 404 });
 
             if (loopback) {
@@ -103,7 +114,8 @@ export function listen(exposure: HttpExposure, handler: HttpHandler, log: Logger
             log('info', 'http_listening', { host: exposure.host, port, auth });
             if (exposure.kind === 'network' && exposure.auth.kind === 'proxy') {
                 log('warn', 'http_unauthenticated', {
-                    message: 'No bearer token is checked. PS4K_MCP_HTTP_BEHIND_PROXY=true states that a proxy in front of this server authenticates every caller.',
+                    message:
+                        'No bearer token is checked. PS4K_MCP_HTTP_BEHIND_PROXY=true states that a proxy in front of this server authenticates every caller.',
                 });
             }
             resolve({

@@ -13,17 +13,21 @@ import { TEST_SECRET, testConfig } from './harness.js';
 
 const HTTP_TOKEN = 'http-bearer-token-7c1d9a2e5b';
 
-async function serve(exposure: HttpExposure, options: { echoCredentials?: boolean } = {}) {
+async function serve(exposure: HttpExposure, options: { echoCredentials?: boolean; allowDestructive?: boolean; wrongSecret?: boolean } = {}) {
     const clock = createTestClock();
-    const fake = new FakePerfectScale({ clock, credentials: { clientId: 'test-client-id', clientSecret: TEST_SECRET }, echoCredentials: options.echoCredentials ?? false });
+    const fake = new FakePerfectScale({
+        clock,
+        credentials: { clientId: 'test-client-id', clientSecret: options.wrongSecret === true ? 'another-secret' : TEST_SECRET },
+        echoCredentials: options.echoCredentials ?? false,
+    });
     fake.seedClusters(CLUSTERS);
-    const config = testConfig();
+    const config = testConfig({ allowDestructive: options.allowDestructive ?? false });
     const redactor = createRedactor([config.upstream.clientSecret]);
     if (exposure.kind === 'loopback' && exposure.token !== null) redactor.add(exposure.token);
     const logLines: string[] = [];
     const log = createLogger((line) => logLines.push(line), redactor);
     const app = createApp(config, { fetch: fake.fetch, clock, log, redactor });
-    const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { log }), log);
+    const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { log, ready: app.ready }), log);
     const base = `http://127.0.0.1:${listening.port}`;
     return { base, fake, logLines, close: () => listening.close() };
 }
@@ -125,6 +129,48 @@ test('over HTTP, credentials echoed by PerfectScale reach neither the result nor
             assert.equal(server.logLines.join('').includes(secret), false);
         }
         assert.match(block?.text ?? '', /received client_secret=\[redacted\]/);
+    } finally {
+        await server.close();
+    }
+});
+
+test('/readyz answers ok until PerfectScale refuses the configured credentials, and 503 from then on, without a request of its own', async () => {
+    const server = await serve({ kind: 'loopback', host: '127.0.0.1', port: 0, token: null }, { wrongSecret: true });
+    try {
+        const before = await fetch(`${server.base}/readyz`);
+        assert.deepEqual([before.status, await before.text()], [200, 'ok']);
+        assert.equal(server.fake.requests.length, 0, 'a readiness check sends nothing upstream');
+
+        const client = await connectClient(`${server.base}/mcp`);
+        const result = await client.callTool({ name: 'ps_list_clusters', arguments: {} });
+        assert.equal(result.isError, true);
+        await client.close();
+
+        const after = await fetch(`${server.base}/readyz`);
+        assert.deepEqual([after.status, await after.text()], [503, 'PerfectScale refused the configured credentials']);
+        assert.equal((await fetch(`${server.base}/healthz`)).status, 200, 'liveness does not depend on the credentials');
+    } finally {
+        await server.close();
+    }
+});
+
+test('a delete over HTTP is audited with its arguments, its caller and its result', async () => {
+    const server = await serve({ kind: 'loopback', host: '127.0.0.1', port: 0, token: new Secret(HTTP_TOKEN) }, { allowDestructive: true });
+    try {
+        const client = await connectClient(`${server.base}/mcp`, { authorization: `Bearer ${HTTP_TOKEN}` });
+        const result = await client.callTool({ name: 'ps_delete_cluster', arguments: { cluster_uid: PROD, confirm_name: 'prod-us-east-1' } });
+        assert.equal(result.isError, undefined);
+        await client.close();
+
+        const events = server.logLines.map((line) => JSON.parse(line) as Record<string, unknown>);
+        const args = JSON.stringify({ cluster_uid: PROD, confirm_name: 'prod-us-east-1' });
+        const before = events.find((event) => event.event === 'destructive_call');
+        assert.deepEqual([before?.level, before?.tool, before?.caller, before?.args], ['warn', 'ps_delete_cluster', 'operator', args]);
+        const after = events.find((event) => event.event === 'tool_call' && event.tool === 'ps_delete_cluster');
+        assert.deepEqual([after?.level, after?.outcome, after?.caller, after?.args], ['warn', 'ok', 'operator', args]);
+        assert.equal(after?.result, JSON.stringify({ deleted: { uid: PROD, name: 'prod-us-east-1' } }));
+        const read = events.find((event) => event.event === 'tool_call' && event.tool !== 'ps_delete_cluster');
+        assert.equal(read, undefined, 'the delete reads the cluster list inside its own call');
     } finally {
         await server.close();
     }

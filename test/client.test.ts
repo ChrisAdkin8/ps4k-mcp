@@ -12,7 +12,7 @@ import { CAMEL_QUERY, dataOf, noBody, paged, pageOf, read, shape, SNAKE_BODY, wr
 import { createTestClock, FakePerfectScale, type FakeRateHeaders, serveFake } from './fake-perfectscale.js';
 
 const SECRET = 'client-secret-for-client-tests';
-const POLICY: Policy = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 };
+const POLICY: Policy = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, callTimeoutMs: 600_000, cacheEntries: 32 };
 
 const summary = read({
     method: 'GET',
@@ -25,7 +25,13 @@ const cluster = read({
     query: shape<{ period?: string }>(),
     parse: dataOf(z.looseObject({ uid: z.string(), name: z.string() })),
 });
-const alerts = paged({ method: 'POST', path: '/alerts', dialect: SNAKE_BODY, body: shape<{ sort?: { by: string } }>(), parse: pageOf(z.looseObject({ id: z.string() })) });
+const alerts = paged({
+    method: 'POST',
+    path: '/alerts',
+    dialect: SNAKE_BODY,
+    body: shape<{ sort?: { by: string } }>(),
+    parse: pageOf(z.looseObject({ id: z.string() })),
+});
 const nodeGroups = paged({
     method: 'GET',
     path: '/clusters/{clusterUid}/node-groups',
@@ -43,7 +49,9 @@ interface GatewayOptions {
 /** The test clock starts at 10:42:07, so a gateway whose windows follow the wall-clock minute ends its first one 53 s later. */
 const WALL_CLOCK_MINUTE = Date.parse('2026-12-21T10:42:00Z');
 
-function setup(options: { policy?: Partial<Policy>; tokenTtlSeconds?: number; gateway?: GatewayOptions } = {}) {
+function setup(
+    options: { policy?: Partial<Policy>; tokenTtlSeconds?: number; gateway?: GatewayOptions; wrapFetch?: (inner: typeof fetch) => typeof fetch } = {},
+) {
     const clock = createTestClock();
     const fake = new FakePerfectScale({
         clock,
@@ -56,7 +64,7 @@ function setup(options: { policy?: Partial<Policy>; tokenTtlSeconds?: number; ga
     const ps = new PerfectScale({
         upstream: { baseUrl: new URL('https://perfectscale.test/public/v1'), clientId: 'id', clientSecret: new Secret(SECRET) },
         policy: { ...POLICY, ...options.policy },
-        fetch: fake.fetch,
+        fetch: options.wrapFetch === undefined ? fake.fetch : options.wrapFetch(fake.fetch),
         clock,
         log: createLogger((line) => logLines.push(line), redactor),
         redactor,
@@ -136,7 +144,11 @@ test('the redactor drops a replaced access token once it has expired, and keeps 
     await ps.read(summary, {});
     const [first, second] = tokens();
     assert.notEqual(first, second);
-    assert.equal(redactor.scrub(`a ${first} b ${second}`), 'a [redacted] b [redacted]', 'the first token is valid for 29 more seconds, and a request sent with it can still be answered');
+    assert.equal(
+        redactor.scrub(`a ${first} b ${second}`),
+        'a [redacted] b [redacted]',
+        'the first token is valid for 29 more seconds, and a request sent with it can still be answered',
+    );
 
     clock.advance(571_000);
     await ps.read(summary, {});
@@ -194,8 +206,16 @@ test('an auth call carries no bearer token, and a refused one is judged by its s
         const { fake, ps, logLines } = setup();
         fake.failNext(AUTH, { status, body: { message: `refused for client_secret=${SECRET}`, detail: 'refused', code: 'echo', retryable: true } });
         assert.deepEqual(await failureOf(ps.read(summary, {})), failure, `auth ${status}`);
-        assert.deepEqual(fake.requests.map((request) => [request.operation, request.authorization]), [[AUTH, null]], `auth ${status} is one request without a bearer`);
-        assert.deepEqual(logLines.filter((line) => line.includes('refused')), [], `the body of auth ${status} reaches no log line`);
+        assert.deepEqual(
+            fake.requests.map((request) => [request.operation, request.authorization]),
+            [[AUTH, null]],
+            `auth ${status} is one request without a bearer`,
+        );
+        assert.deepEqual(
+            logLines.filter((line) => line.includes('refused')),
+            [],
+            `the body of auth ${status} reaches no log line`,
+        );
     }
 });
 
@@ -204,7 +224,10 @@ test('an auth call answered 429 waits as a data call does, within the same deadl
     fake.failNext(AUTH, { status: 429, body: { message: 'slow down' }, headers: { 'Retry-After': '7' } });
     assert.equal((await ps.read(summary, {})).value.active.waste, 7);
     assert.deepEqual(clock.sleeps, [7_250]);
-    assert.deepEqual(fake.requests.map((request) => request.operation), [AUTH, AUTH, 'GET /alerts/summary']);
+    assert.deepEqual(
+        fake.requests.map((request) => request.operation),
+        [AUTH, AUTH, 'GET /alerts/summary'],
+    );
 
     const late = setup();
     late.fake.failNext(AUTH, { status: 429, body: { message: 'slow down' }, headers: { 'Retry-After': '20' } });
@@ -268,10 +291,16 @@ test('a count taken from the gateway leaves room for the requests still in fligh
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 57 });
 
     const more = await Promise.all(Array.from({ length: 8 }, (_, i) => outcomeOf(distinct(`second-${i}`))));
-    assert.deepEqual(more, Array.from({ length: 8 }, () => 'rate_limited'));
+    assert.deepEqual(
+        more,
+        Array.from({ length: 8 }, () => 'rate_limited'),
+    );
     assert.equal(fake.requests.length, 10, 'the gateway saw its limit of 10 and nothing more');
     fake.release();
-    assert.deepEqual(await Promise.all(inFlight), Array.from({ length: 8 }, () => 'ok'));
+    assert.deepEqual(
+        await Promise.all(inFlight),
+        Array.from({ length: 8 }, () => 'ok'),
+    );
 });
 
 test('a slow answer whose reset is a countdown neither reopens a spent budget nor moves its reset later', async () => {
@@ -285,7 +314,11 @@ test('a slow answer whose reset is a countdown neither reopens a spent budget no
     clock.advance(5_000);
     const quick: string[] = [];
     for (let i = 0; i < 8; i++) quick.push(await distinct(`quick-${i}`));
-    assert.deepEqual(quick, [...Array<string>(6).fill('ok'), 'rate_limited', 'rate_limited'], 'the request in flight is held against the count, so nine are sent');
+    assert.deepEqual(
+        quick,
+        [...Array<string>(6).fill('ok'), 'rate_limited', 'rate_limited'],
+        'the request in flight is held against the count, so nine are sent',
+    );
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 55 });
 
     fake.release();
@@ -361,7 +394,11 @@ test('a 429 without Retry-After or rate headers closes the budget for 60 seconds
     assert.equal(fake.requests.length, 4);
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
 
-    assert.deepEqual(await failureOf(distinct('c')), { kind: 'rate_limited', retryInSeconds: 61, limit: 10 }, 'the gateway named no limit, so the budget holds the documented one');
+    assert.deepEqual(
+        await failureOf(distinct('c')),
+        { kind: 'rate_limited', retryInSeconds: 61, limit: 10 },
+        'the gateway named no limit, so the budget holds the documented one',
+    );
     assert.equal(fake.requests.length, 4, 'the second call sent nothing');
 
     clock.advance(60_000);
@@ -407,7 +444,11 @@ test('a gateway with its own window that reports only a count is never sent more
     for (let i = 0; i < 16; i++) outcomes.push(await distinct(`second-${i}`));
     assert.deepEqual(outcomes, [...Array<string>(16).fill('ok'), ...Array<string>(6).fill('rate_limited')], 'the gateway refused nothing');
     assert.deepEqual(clock.sleeps, [4_250], 'the client held back from 10:43:03 to the end of its own window at 10:43:07');
-    assert.equal(fake.requests.length, 17, 'seven in the gateway window to 10:43:00, then three in the client window and seven after it, ten in the gateway window to 10:44:00');
+    assert.equal(
+        fake.requests.length,
+        17,
+        'seven in the gateway window to 10:43:00, then three in the client window and seven after it, ten in the gateway window to 10:44:00',
+    );
     assert.deepEqual(ps.budget(), { remaining: 0, resets_in_s: 60 });
 });
 
@@ -442,8 +483,17 @@ test('the real fetch follows no redirect, so neither the client secret nor the a
         const atData = await failureOf(ps.read(summary, {}));
 
         assert.deepEqual(received, [], 'the address the redirects name received nothing');
-        assert.deepEqual([atAuth, atData], [{ kind: 'redirected', status: 307 }, { kind: 'redirected', status: 308 }]);
-        assert.deepEqual(fake.requests.map((request) => request.operation), [AUTH, AUTH, 'GET /alerts/summary']);
+        assert.deepEqual(
+            [atAuth, atData],
+            [
+                { kind: 'redirected', status: 307 },
+                { kind: 'redirected', status: 308 },
+            ],
+        );
+        assert.deepEqual(
+            fake.requests.map((request) => request.operation),
+            [AUTH, AUTH, 'GET /alerts/summary'],
+        );
         assert.equal(logLines.join('').includes('elsewhere'), false, 'no log line carries the redirect target');
     } finally {
         await upstream.close();
@@ -485,8 +535,15 @@ test('a network failure is reported as unavailable', async () => {
 
 test('readPage places size and token in each dialect and resumes inside a cached page', async () => {
     const { fake, ps } = setup();
-    fake.seed('POST /alerts', ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => ({ id })));
-    fake.seed('GET /clusters/{clusterUid}/node-groups', ['n1', 'n2', 'n3'].map((id) => ({ id })), { timeframe: 'P30D' });
+    fake.seed(
+        'POST /alerts',
+        ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => ({ id })),
+    );
+    fake.seed(
+        'GET /clusters/{clusterUid}/node-groups',
+        ['n1', 'n2', 'n3'].map((id) => ({ id })),
+        { timeframe: 'P30D' },
+    );
 
     const first = await ps.readPage(alerts, { body: { sort: { by: 'created_at' } } }, { limit: 2, at: FIRST });
     assert.deepEqual(first.value, { items: [{ id: 'a1' }, { id: 'a2' }], total: 5, at: FIRST, after: { token: 'off-2', offset: 0 }, extra: undefined });
@@ -495,7 +552,13 @@ test('readPage places size and token in each dialect and resumes inside a cached
     assert.equal(fake.count('POST /alerts'), 1);
 
     const groups = await ps.readPage(nodeGroups, { path: { clusterUid: 'c1' } }, { limit: 600, at: { token: 'off-1', offset: 0 } });
-    assert.deepEqual(groups.value, { items: [{ id: 'n2' }, { id: 'n3' }], total: null, at: { token: 'off-1', offset: 0 }, after: null, extra: { timeframe: 'P30D', pagination: { next: null, prev: 'off-0', pageSize: 500 } } });
+    assert.deepEqual(groups.value, {
+        items: [{ id: 'n2' }, { id: 'n3' }],
+        total: null,
+        at: { token: 'off-1', offset: 0 },
+        after: null,
+        extra: { timeframe: 'P30D', pagination: { next: null, prev: 'off-0', pageSize: 500 } },
+    });
 
     assert.deepEqual(fake.sent('POST /alerts'), [{ path: '/alerts', query: {}, body: { page_size: 2, sort: { by: 'created_at' } } }]);
     assert.deepEqual(fake.sent('GET /clusters/{clusterUid}/node-groups'), [
@@ -540,4 +603,136 @@ test('the log carries one line per request and never a credential', async () => 
             ['upstream', 'GET /alerts/summary', 200],
         ],
     );
+});
+
+/** Answers the auth call from the fake, and holds every other request until its signal aborts it. */
+function hangAfterAuth(inner: typeof fetch): typeof fetch {
+    return async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/auth/')) return inner(input, init);
+        const signal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+        });
+    };
+}
+
+test('a request that does not answer is cut off at the end of the call, and the failure says whether a change may have happened', async () => {
+    const { ps } = setup({ policy: { callTimeoutMs: 50 }, wrapFetch: hangAfterAuth });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'timed_out', sent: true, effect: 'read' });
+    assert.deepEqual(await failureOf(ps.write(remove, { path: { cluster_uid: 'c1' } })), { kind: 'timed_out', sent: true, effect: 'write' });
+});
+
+test('a call whose time is used up by waiting fails without sending its next request', async () => {
+    const { clock, fake, ps } = setup({ policy: { maxWaitMs: 60_000, callTimeoutMs: 20_000 } });
+    for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    const call = ps.forCall();
+    clock.advance(20_000);
+    assert.deepEqual(await failureOf(call.read(summary, {})), { kind: 'timed_out', sent: false, effect: 'read' });
+    assert.equal(fake.count('GET /alerts/summary'), 0);
+});
+
+test('a rate wait stops at the end of the call even when the wait limit is longer', async () => {
+    const { clock, fake, ps } = setup({ policy: { maxWaitMs: 60_000, callTimeoutMs: 20_000 } });
+    for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    clock.advance(30_000);
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'rate_limited', retryInSeconds: 31, limit: 10 });
+    assert.deepEqual(clock.sleeps, []);
+    assert.equal(fake.count('GET /alerts/summary'), 0);
+});
+
+test('a call that joined a request another call gave up on for its own wait limit sends the request itself', async () => {
+    const { clock, fake, ps } = setup();
+    for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    // The budget is spent until 60 s after the start. The first call may wait until 50 s, the second until 70 s.
+    clock.advance(20_000);
+    const first = ps.forCall();
+    clock.advance(20_000);
+    const second = ps.forCall();
+    const [a, b] = await Promise.all([outcomeOf(first.read(summary, {})), outcomeOf(second.read(summary, {}))]);
+    assert.deepEqual([a, b], ['rate_limited', 'ok']);
+    assert.deepEqual(clock.sleeps, [20_250]);
+    assert.equal(fake.count('GET /alerts/summary'), 1);
+});
+
+test('a call that joined another call request stops at its own deadline, which may come first', async () => {
+    const { clock, fake, ps } = setup({ policy: { callTimeoutMs: 500 }, wrapFetch: hangAfterAuth });
+    const joiner = ps.forCall();
+    clock.advance(200);
+    const owner = ps.forCall();
+    const started = performance.now();
+    const ownerOutcome = failureOf(owner.read(summary, {}));
+    assert.deepEqual(await failureOf(joiner.read(summary, {})), { kind: 'timed_out', sent: false, effect: 'read' });
+    assert.ok(performance.now() - started < 450, 'the joiner stopped at its own deadline, 300 ms in, not at the owner deadline');
+    assert.deepEqual(await ownerOutcome, { kind: 'timed_out', sent: true, effect: 'read' });
+    assert.equal(fake.count('GET /alerts/summary'), 0, 'the one request never reached PerfectScale');
+});
+
+test('a call that joined a request whose owner timed out tries again with the time it has left', async () => {
+    let held = false;
+    const { clock, fake, ps } = setup({
+        policy: { callTimeoutMs: 1000 },
+        wrapFetch: (inner) => async (input, init) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+            if (url.includes('/auth/') || held) return inner(input, init);
+            held = true;
+            return hangAfterAuth(inner)(input, init);
+        },
+    });
+    const owner = ps.forCall();
+    clock.advance(400);
+    const joiner = ps.forCall();
+    const [a, b] = await Promise.all([outcomeOf(owner.read(summary, {})), outcomeOf(joiner.read(summary, {}))]);
+    assert.deepEqual([a, b], ['timed_out', 'ok']);
+    assert.equal(fake.count('GET /alerts/summary'), 1, 'the first request hung before it reached PerfectScale, the retry answered');
+});
+
+test('a call that joined an auth request another call gave up on for its own wait limit authenticates itself', async () => {
+    const { clock, fake, ps } = setup({ tokenTtlSeconds: 50 });
+    for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    // The token needs replacing from 20 s on. The budget is spent until 60 s. The first call may wait until 50 s, the second until 70 s.
+    clock.advance(20_000);
+    const first = ps.forCall();
+    clock.advance(20_000);
+    const second = ps.forCall();
+    const [a, b] = await Promise.all([outcomeOf(first.read(summary, {})), outcomeOf(second.read(cluster, { path: { cluster_uid: 'c1' }, query: {} }))]);
+    assert.deepEqual([a, b], ['rate_limited', 'ok']);
+    assert.equal(fake.count('POST /auth/public_auth'), 2);
+    assert.equal(fake.count('GET /alerts/summary'), 0);
+});
+
+test('a rate wait that would leave the request less than its reserve before the deadline is refused, and nothing is sent', async () => {
+    const { clock, fake, ps } = setup({ policy: { maxWaitMs: 60_000, callTimeoutMs: 30_000 } });
+    for (let i = 0; i < 9; i++) await ps.read(cluster, { path: { cluster_uid: 'c1' }, query: { period: String(i) } });
+    clock.advance(33_000);
+    assert.deepEqual(await failureOf(ps.write(remove, { path: { cluster_uid: 'c1' } })), { kind: 'rate_limited', retryInSeconds: 28, limit: 10 });
+    assert.deepEqual(clock.sleeps, [], 'a wait of 27.25 s fits the 30 s call but would leave under 5 s for the delete');
+    assert.equal(fake.count('DELETE /clusters/{cluster_uid}'), 0);
+});
+
+test('a response whose body stops arriving is cut off at the deadline', async () => {
+    const { ps } = setup({
+        policy: { callTimeoutMs: 50 },
+        wrapFetch: (inner) => async (input, init) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+            if (url.includes('/auth/')) return inner(input, init);
+            const signal = init?.signal;
+            const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(new TextEncoder().encode('{"data":'));
+                    signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+                },
+            });
+            return new Response(body, { status: 200 });
+        },
+    });
+    assert.deepEqual(await failureOf(ps.read(summary, {})), { kind: 'timed_out', sent: true, effect: 'read' });
+});
+
+test('two 401s from a data endpoint do not mark the credentials as rejected', async () => {
+    const { fake, ps } = setup();
+    fake.failNext('GET /alerts/summary', { status: 401, body: { message: 'Unauthorized' } });
+    fake.failNext('GET /alerts/summary', { status: 401, body: { message: 'Unauthorized' } });
+    assert.equal(await outcomeOf(ps.read(summary, {})), 'credentials_rejected');
+    assert.equal(ps.credentialsRejected(), false, 'two 401s from a data endpoint say nothing about the client secret');
 });

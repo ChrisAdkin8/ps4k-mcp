@@ -50,6 +50,8 @@ export interface App {
     readonly factory: McpServerFactory;
     /** The tools this process registers, after the destructive gate. */
     readonly tools: readonly Tool[];
+    /** False once PerfectScale has refused the configured credentials, so that no tool call can succeed. `/readyz` reports it. */
+    readonly ready: () => boolean;
 }
 
 export function createApp(config: Config, deps: AppDeps): App {
@@ -79,19 +81,30 @@ export function createApp(config: Config, deps: AppDeps): App {
                     inputSchema: tool.input,
                     annotations: tool.annotations,
                 },
-                (args) => callTool(tool, args, { ps, config, deps }),
+                (args, ctx) => callTool(tool, args, { ps, config, deps, caller: ctx.http?.authInfo?.clientId ?? transportCaller(config) }),
             );
         }
         return server;
     };
 
-    return { factory, tools };
+    return { factory, tools, ready: () => !ps.credentialsRejected() };
 }
 
 interface CallEnv {
     readonly ps: PerfectScale;
     readonly config: Config;
     readonly deps: AppDeps;
+    /**
+     * Who made the call, as far as this server can tell: `stdio` for the local process that
+     * started it, or the `clientId` the HTTP gate attached. Every holder of the one static HTTP
+     * token is `operator`, so the audit line cannot tell two of them apart.
+     */
+    readonly caller: string;
+}
+
+/** The caller of a call that reached the tool without HTTP authentication. */
+function transportCaller(config: Config): string {
+    return config.transport.kind;
 }
 
 /**
@@ -102,25 +115,40 @@ async function callTool(tool: Tool, args: Readonly<Record<string, unknown>>, env
     const ps = env.ps.forCall();
     const now = (): number => deps.clock.now();
     const started = now();
-    const failureContext = (): FailureContext => ({ toolName: tool.name, cacheTtlSeconds: config.policy.cacheTtlMs / 1000, requestsSent: ps.requestsSent() });
+    const failureContext = (): FailureContext => ({
+        toolName: tool.name,
+        cacheTtlSeconds: config.policy.cacheTtlMs / 1000,
+        callTimeoutSeconds: config.policy.callTimeoutMs / 1000,
+        requestsSent: ps.requestsSent(),
+    });
+    // A destructive call is logged before it runs and with its outcome, with its arguments and its caller, so the log says what was changed and on whose request.
+    const audit: Record<string, string> = tool.access === 'destructive' ? { caller: env.caller, args: JSON.stringify(args) } : {};
+    if (tool.access === 'destructive') deps.log('warn', 'destructive_call', { tool: tool.name, ...audit });
     try {
         const output = await tool.invoke(args, { ps, now });
-        deps.log('info', 'tool_call', {
+        deps.log(tool.access === 'destructive' ? 'warn' : 'info', 'tool_call', {
             tool: tool.name,
             outcome: 'ok',
             ms: now() - started,
             ...(output.kind === 'list' ? { rows: output.rows.length } : {}),
+            ...(tool.access === 'destructive' && output.kind === 'record' ? { ...audit, result: JSON.stringify(output.body) } : audit),
         });
         return renderOutput(output, { maxChars: config.policy.maxResultChars, budget: env.ps.budget(), scrub: deps.redactor.scrub });
     } catch (error) {
         if (error instanceof ToolError) {
-            deps.log('info', 'tool_call', { tool: tool.name, outcome: error.failure.kind, ms: now() - started });
+            deps.log(tool.access === 'destructive' ? 'warn' : 'info', 'tool_call', {
+                tool: tool.name,
+                outcome: error.failure.kind,
+                ms: now() - started,
+                ...audit,
+            });
             return renderFailure(error.failure, failureContext(), deps.redactor.scrub);
         }
         // The raw message never reaches the model, because it may quote a URL or an upstream body.
         deps.log('error', 'tool_crashed', {
             tool: tool.name,
             error: error instanceof Error ? `${error.name}: ${error.message}` : 'unknown',
+            ...audit,
         });
         return renderFailure({ kind: 'unavailable', status: null, retryable: false }, failureContext(), deps.redactor.scrub);
     }

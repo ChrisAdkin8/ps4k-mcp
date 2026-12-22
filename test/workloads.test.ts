@@ -121,9 +121,16 @@ test('listing, summarizing and opening a workload costs one workloads request', 
 test('filters narrow the rows and the totals together', async () => {
     const h = await seeded();
     const call = (args: Record<string, unknown>) => h.call('ps_list_workloads', { cluster: PROD, ...args });
-    assert.deepEqual(ids(await call({ issue: 'risk' })), ['payments-Deployment-checkout-api', 'payments-Deployment-fraud-worker', 'platform-Deployment-metrics']);
+    assert.deepEqual(ids(await call({ issue: 'risk' })), [
+        'payments-Deployment-checkout-api',
+        'payments-Deployment-fraud-worker',
+        'platform-Deployment-metrics',
+    ]);
     assert.deepEqual(ids(await call({ issue: 'risk', min_severity: 2 })), ['payments-Deployment-checkout-api', 'payments-Deployment-fraud-worker']);
-    assert.deepEqual(ids(await call({ indicator: ['OOM', 'OverProvisionedCpuRequest'] })), ['payments-StatefulSet-ledger-db', 'payments-Deployment-fraud-worker']);
+    assert.deepEqual(ids(await call({ indicator: ['OOM', 'OverProvisionedCpuRequest'] })), [
+        'payments-StatefulSet-ledger-db',
+        'payments-Deployment-fraud-worker',
+    ]);
     assert.deepEqual(ids(await call({ automation: ['Active'] })), ['payments-StatefulSet-ledger-db']);
     assert.deepEqual(ids(await call({ labels: { team: 'payments' }, type: ['statefulset'] })), ['payments-StatefulSet-ledger-db']);
     const named = await call({ name_contains: 'INGRESS' });
@@ -141,7 +148,11 @@ test('sort_by and order rank the rows, and the recommendations view adds the cha
     assert.deepEqual(ids(await call({ sort_by: 'total_cost', limit: 2 })), ['payments-StatefulSet-ledger-db', 'payments-Deployment-checkout-api']);
     assert.deepEqual(ids(await call({ sort_by: 'total_cost', order: 'asc', limit: 2 })), ['payments-Deployment-fraud-worker', 'platform-Deployment-metrics']);
     assert.deepEqual(ids(await call({ sort_by: 'name', limit: 2 })), ['payments-Deployment-checkout-api', 'payments-Deployment-fraud-worker']);
-    assert.deepEqual(ids(await call({ sort_by: 'risk', limit: 3 })), ['payments-Deployment-fraud-worker', 'payments-Deployment-checkout-api', 'platform-Deployment-metrics']);
+    assert.deepEqual(ids(await call({ sort_by: 'risk', limit: 3 })), [
+        'payments-Deployment-fraud-worker',
+        'payments-Deployment-checkout-api',
+        'platform-Deployment-metrics',
+    ]);
     assert.deepEqual(ids(await call({ sort_by: 'cost_increase', limit: 1 })), ['platform-DaemonSet-ingress']);
 
     const view = await call({ view: 'recommendations', limit: 2 });
@@ -225,11 +236,18 @@ test('ps_summarize_workloads groups by namespace, indicator and label', async ()
 test('a label key matches as Kubernetes spells it or as PerfectScale stores it, and a key no workload carries is refused', async () => {
     const h = await seeded();
     h.fake.seedWorkloads(DEV, [
-        workload({ namespace: 'a', name: 'many-labels', labels: Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`label_k${String(i).padStart(2, '0')}`, 'v'])) }),
+        workload({
+            namespace: 'a',
+            name: 'many-labels',
+            labels: Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`label_k${String(i).padStart(2, '0')}`, 'v'])),
+        }),
     ]);
     const list = (args: Record<string, unknown>) => h.call('ps_list_workloads', { cluster: PROD, ...args });
     const groups = async (args: Record<string, unknown>) =>
-        ((await h.call('ps_summarize_workloads', { cluster: PROD, ...args })).json?.groups as { key: string; workloads: number }[]).map((group) => [group.key, group.workloads]);
+        ((await h.call('ps_summarize_workloads', { cluster: PROD, ...args })).json?.groups as { key: string; workloads: number }[]).map((group) => [
+            group.key,
+            group.workloads,
+        ]);
 
     const payments = ['payments-Deployment-checkout-api', 'payments-StatefulSet-ledger-db'];
     assert.deepEqual(ids(await list({ labels: { team: 'payments' } })), payments);
@@ -249,10 +267,15 @@ test('a label key matches as Kubernetes spells it or as PerfectScale stores it, 
     const noValue = await list({ labels: { team: 'nobody' } });
     assert.deepEqual([noValue.isError, noValue.json?.total, noValue.json?.workloads], [false, 0, []]);
 
-    const known = 'Label keys in use: label_app, label_app_kubernetes_io_name, label_team. Pass a key as listed, or as Kubernetes spells it (app.kubernetes.io/name for label_app_kubernetes_io_name).';
+    const known =
+        'Label keys in use: label_app, label_app_kubernetes_io_name, label_team. Pass a key as listed, or as Kubernetes spells it (app.kubernetes.io/name for label_app_kubernetes_io_name).';
     const refused: [string, Record<string, unknown>, string][] = [
         ['ps_list_workloads', { labels: { tier: 'gold' } }, `No workload in this cluster carries the label key "tier". ${known}`],
-        ['ps_list_workloads', { labels: { team: 'payments', tier: 'gold', 'cost-center': '7' } }, `No workload in this cluster carries the label keys "tier", "cost-center". ${known}`],
+        [
+            'ps_list_workloads',
+            { labels: { team: 'payments', tier: 'gold', 'cost-center': '7' } },
+            `No workload in this cluster carries the label keys "tier", "cost-center". ${known}`,
+        ],
         ['ps_summarize_workloads', { group_by: 'label:tier' }, `No workload in this cluster carries the label key "tier". ${known}`],
         ['ps_summarize_workloads', { group_by: 'label:constructor' }, `No workload in this cluster carries the label key "constructor". ${known}`],
         ['ps_summarize_workloads', { labels: { tier: 'gold' } }, `No workload in this cluster carries the label key "tier". ${known}`],
@@ -390,7 +413,14 @@ test('total or wasted cost missing from every workload is upstream drift, and po
     );
     const groupedWithoutSavings = await h.call('ps_summarize_workloads', { cluster: PROD });
     assert.deepEqual(groupedWithoutSavings.json?.groups, [
-        { key: 'shop', workloads: 2, at_risk: 0, wasteful: 0, totals: { cost_30d: 200, wasted_30d: 20, potential_savings_30d: 0 }, missing: { potential_savings_30d: 2 } },
+        {
+            key: 'shop',
+            workloads: 2,
+            at_risk: 0,
+            wasteful: 0,
+            totals: { cost_30d: 200, wasted_30d: 20, potential_savings_30d: 0 },
+            missing: { potential_savings_30d: 2 },
+        },
     ]);
 
     h.clock.advance(300_000);
@@ -463,7 +493,14 @@ test('an indicator sent without a severity is listed by name alone, counts only 
     );
     const byNamespace = await h.call('ps_summarize_workloads', { cluster: PROD });
     assert.deepEqual(byNamespace.json?.groups, [
-        { key: 'shop', workloads: 4, at_risk: 3, wasteful: 1, totals: { cost_30d: 400, wasted_30d: 40, potential_savings_30d: 20 }, missing: { indicator_severity: 1 } },
+        {
+            key: 'shop',
+            workloads: 4,
+            at_risk: 3,
+            wasteful: 1,
+            totals: { cost_30d: 400, wasted_30d: 40, potential_savings_30d: 20 },
+            missing: { indicator_severity: 1 },
+        },
     ]);
 
     const detail = (await h.call('ps_get_workload', { cluster: PROD, workload_id: 'shop-Deployment-b' })).json?.workload as Record<string, unknown>;
@@ -554,7 +591,10 @@ test('an id listed with expand_ephemeral true opens with expand_ephemeral true, 
     const opened = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'batch-Pod-job-abc12', expand_ephemeral: true });
     assert.equal(opened.isError, false, opened.text);
     const detail = opened.json?.workload as Record<string, unknown>;
-    assert.deepEqual([detail.id, detail.type, detail.cost], ['batch-Pod-job-abc12', 'Pod', { past_30d: { total: 3, wasted: 1, per_hour: 0.0042 }, next_30d: { potential_savings: 0, cost_increase: 0 } }]);
+    assert.deepEqual(
+        [detail.id, detail.type, detail.cost],
+        ['batch-Pod-job-abc12', 'Pod', { past_30d: { total: 3, wasted: 1, per_hour: 0.0042 }, next_30d: { potential_savings: 0, cost_increase: 0 } }],
+    );
     assert.deepEqual(
         h.fake.sent('GET /clusters/{cluster_uid}/workloads').map((request) => request.query),
         [{ expandEphemeralWorkloads: 'true', period: '30d' }],
@@ -566,12 +606,15 @@ test('an id listed with expand_ephemeral true opens with expand_ephemeral true, 
         'Not found: cluster prod-us-east-1 has no workload with id batch-Pod-job-abc12 in the 30d data. ps_list_workloads lists valid ids. Short-lived pods are collapsed in this data. An id that ps_list_workloads returned with expand_ephemeral true opens only with expand_ephemeral true.',
     );
     const unknown = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'batch-Pod-job-zzz99', expand_ephemeral: true });
-    assert.equal(unknown.text, 'Not found: cluster prod-us-east-1 has no workload with id batch-Pod-job-zzz99 in the 30d data. ps_list_workloads lists valid ids.');
+    assert.equal(
+        unknown.text,
+        'Not found: cluster prod-us-east-1 has no workload with id batch-Pod-job-zzz99 in the 30d data. ps_list_workloads lists valid ids.',
+    );
     await h.close();
 });
 
 test('a workload over the size budget drops its largest keys, names them, and keeps the keys that identify it', async () => {
-    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 600, requestTimeoutMs: 60_000, cacheEntries: 32 } });
+    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 600, callTimeoutMs: 600_000, cacheEntries: 32 } });
     h.fake.seedClusters(CLUSTERS);
     h.fake.seedWorkloads(PROD, WORKLOADS);
     const result = await h.call('ps_get_workload', { cluster: PROD, workload_id: 'payments-Deployment-checkout-api' });
@@ -625,17 +668,32 @@ test('the snapshot reads every documented field variant', () => {
     assert.deepEqual(parsed?.cost, { total: 50, wasted: 5, perHour: 0.07, potentialSavings: 4, costIncrease: 1 });
     assert.deepEqual(parsed?.containers, []);
 
-    const byName = parseSnapshot({ data: [{ ...variant, containers: { 'from-key': { indicators: [] }, keyed: { name: 'own-name', indicators: [] }, junk: 7 } }] });
-    assert.deepEqual(byName.list[0]?.containers.map((container) => container.name), ['from-key', 'own-name']);
+    const byName = parseSnapshot({
+        data: [{ ...variant, containers: { 'from-key': { indicators: [] }, keyed: { name: 'own-name', indicators: [] }, junk: 7 } }],
+    });
+    assert.deepEqual(
+        byName.list[0]?.containers.map((container) => container.name),
+        ['from-key', 'own-name'],
+    );
 });
 
 test('the pure reductions rank stably, total and group', () => {
     const { list } = parseSnapshot({
-        data: [workload({ namespace: 'a', name: 'b', wasted: 5 }), workload({ namespace: 'a', name: 'a', wasted: 5 }), workload({ namespace: 'b', name: 'c', wasted: 9 })],
+        data: [
+            workload({ namespace: 'a', name: 'b', wasted: 5 }),
+            workload({ namespace: 'a', name: 'a', wasted: 5 }),
+            workload({ namespace: 'b', name: 'c', wasted: 9 }),
+        ],
     });
-    assert.deepEqual(rankWorkloads(list, 'wasted_cost', undefined).map((w) => w.id), ['b-Deployment-c', 'a-Deployment-a', 'a-Deployment-b']);
+    assert.deepEqual(
+        rankWorkloads(list, 'wasted_cost', undefined).map((w) => w.id),
+        ['b-Deployment-c', 'a-Deployment-a', 'a-Deployment-b'],
+    );
     assert.deepEqual(totalWorkloads(matchWorkloads(list, { namespace: ['a'], min_severity: 1 })), { cost_30d: 200, wasted_30d: 10, potential_savings_30d: 10 });
-    assert.deepEqual(groupWorkloads(list, { by: 'namespace' }, 'name', undefined).map((group) => group.key), ['a', 'b']);
+    assert.deepEqual(
+        groupWorkloads(list, { by: 'namespace' }, 'name', undefined).map((group) => group.key),
+        ['a', 'b'],
+    );
 });
 
 test('grouping 100,000 workloads into one group takes time in proportion to their number', () => {
@@ -646,7 +704,14 @@ test('grouping 100,000 workloads into one group takes time in proportion to thei
     const groups = groupWorkloads(many, { by: 'namespace' }, 'wasted_cost', undefined);
     const elapsed = performance.now() - started;
     assert.deepEqual(groups, [
-        { key: 'default', workloads: 100_000, at_risk: 0, wasteful: 0, totals: { cost_30d: 200_000, wasted_30d: 100_000, potential_savings_30d: 100_000 }, missing: undefined },
+        {
+            key: 'default',
+            workloads: 100_000,
+            at_risk: 0,
+            wasteful: 0,
+            totals: { cost_30d: 200_000, wasted_30d: 100_000, potential_savings_30d: 100_000 },
+            missing: undefined,
+        },
     ]);
     assert.ok(elapsed < 1_000, `grouping took ${elapsed.toFixed(0)} ms, where a pass that copies the group for every workload takes several seconds`);
 });

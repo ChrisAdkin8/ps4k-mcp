@@ -18,8 +18,30 @@ function entry(i: number): Record<string, unknown> {
         labels: null,
         container: {
             name: 'app',
-            cpu: { cpuCoresRequest: 500, recommendCpuCoresRequest: 250, cpuCoresLimits: 1000, recommendCpuCoresLimits: 1000, cpuRequestImpact: -250, cpuLimitImpact: 0, cpuRequestChangePercent: -50, cpuLimitChangePercent: 0, cpuRequestChangeAbsolute: -250, cpuLimitChangeAbsolute: 0 },
-            memory: { memMiBRequest: 1024, recommendMemMiBRequest: 768, memMiBLimits: 2048, recommendMemMiBLimits: 2048, memMiBRequestImpact: -256, memMiBLimitImpact: 0, memRequestChangePercent: -25, memLimitChangePercent: 0, memMiBRequestChangeAbsolute: -256, memMiBLimitChangeAbsolute: 0 },
+            cpu: {
+                cpuCoresRequest: 500,
+                recommendCpuCoresRequest: 250,
+                cpuCoresLimits: 1000,
+                recommendCpuCoresLimits: 1000,
+                cpuRequestImpact: -250,
+                cpuLimitImpact: 0,
+                cpuRequestChangePercent: -50,
+                cpuLimitChangePercent: 0,
+                cpuRequestChangeAbsolute: -250,
+                cpuLimitChangeAbsolute: 0,
+            },
+            memory: {
+                memMiBRequest: 1024,
+                recommendMemMiBRequest: 768,
+                memMiBLimits: 2048,
+                recommendMemMiBLimits: 2048,
+                memMiBRequestImpact: -256,
+                memMiBLimitImpact: 0,
+                memRequestChangePercent: -25,
+                memLimitChangePercent: 0,
+                memMiBRequestChangeAbsolute: -256,
+                memMiBLimitChangeAbsolute: 0,
+            },
         },
         executed: 'inplace-resize',
         workload_indicators: [{ name: 'OverProvisionedCpuRequest', type: 'waste', severity: 2 }],
@@ -51,7 +73,10 @@ test('ps_list_automation_events resolves cluster names, pages the snake_case bod
     assert.equal(first.json?.from, '2026-12-01T00:00:00Z');
 
     const second = await h.call('ps_list_automation_events', { ...args, cursor: first.json?.next_cursor });
-    assert.deepEqual((second.json?.events as { at: string }[]).map((event) => event.at), ['2026-12-22T08:00:00Z']);
+    assert.deepEqual(
+        (second.json?.events as { at: string }[]).map((event) => event.at),
+        ['2026-12-22T08:00:00Z'],
+    );
     assert.equal(second.json?.next_cursor, undefined);
 
     const body = { cluster_uids: [PROD, DEV], from: '2026-12-01T00:00:00Z', namespaces: ['payments'], page_size: 2 };
@@ -86,7 +111,10 @@ test('a cluster the live list does not name is refused with the known clusters, 
     const misspelled = await h.call('ps_list_automation_events', { cluster: ['prod-us-east1', 'prod-us-east-1'] });
     assert.deepEqual(
         [misspelled.isError, misspelled.text],
-        [true, `Not found: PerfectScale has no cluster with name or UID "prod-us-east1". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}), dev (${twin}).`],
+        [
+            true,
+            `Not found: PerfectScale has no cluster with name or UID "prod-us-east1". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}), dev (${twin}).`,
+        ],
     );
     const shared = await h.call('ps_list_automation_events', { cluster: ['dev'] });
     assert.equal(shared.text, `2 clusters are named dev. Pass one of these UIDs as cluster: ${DEV}, ${twin}.`);
@@ -102,6 +130,9 @@ test('an event names its workload type/name, or by whichever of the two PerfectS
     const h = await connect();
     h.fake.seed(OP, [entry(0), { ...entry(1), workload_name: '' }, { ...entry(2), workload_type: '' }]);
     const result = await h.call('ps_list_automation_events');
-    assert.deepEqual((result.json?.events as { workload: unknown }[]).map((event) => event.workload), ['Deployment/api', 'Deployment', 'api']);
+    assert.deepEqual(
+        (result.json?.events as { workload: unknown }[]).map((event) => event.workload),
+        ['Deployment/api', 'Deployment', 'api'],
+    );
     await h.close();
 });

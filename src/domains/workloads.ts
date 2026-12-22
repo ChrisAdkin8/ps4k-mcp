@@ -52,15 +52,7 @@ const INDICATORS = [
     'MemoryRequestNotWithinRestrictions',
 ] as const;
 
-const AUTOMATION = [
-    'Active',
-    'DisabledByUser',
-    'MixedLimitReached',
-    'NotEnabled',
-    'NotSupported',
-    'SystemLimitReached',
-    'UserLimitReached',
-] as const;
+const AUTOMATION = ['Active', 'DisabledByUser', 'MixedLimitReached', 'NotEnabled', 'NotSupported', 'SystemLimitReached', 'UserLimitReached'] as const;
 
 export const endpoints = {
     listWorkloads: read({
@@ -106,15 +98,11 @@ const LABEL_KEY_FORMS =
     'A label key is accepted as Kubernetes spells it (team, app.kubernetes.io/name) or as PerfectScale stores it and ps_get_workload shows it (label_team, label_app_kubernetes_io_name). A key that no workload carries is refused with the keys in use.';
 
 const rankArgs = {
-    sort_by: z
-        .enum(METRICS)
-        .default('wasted_cost')
-        .describe('Money metrics are 30-day figures. risk ranks by the highest risk severity, then by cost.'),
+    sort_by: z.enum(METRICS).default('wasted_cost').describe('Money metrics are 30-day figures. risk ranks by the highest risk severity, then by cost.'),
     order: order.optional().describe('Default desc, or asc when sort_by is name.'),
 };
 
-const workloadFilter = z.object(filterArgs);
-export type WorkloadFilter = z.output<typeof workloadFilter>;
+export type WorkloadFilter = z.output<z.ZodObject<typeof filterArgs>>;
 
 interface LoadedSnapshot {
     readonly cluster: ClusterRef;
@@ -145,16 +133,12 @@ function sortLabel(metric: WorkloadMetric, order: Order | undefined): string {
 const listWorkloads = listTool({
     name: 'ps_list_workloads',
     title: 'List workloads',
-    description:
-        `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical, or Name alone when PerfectScale sent no severity. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
+    description: `Workloads of one cluster ranked by waste, cost or risk, with filters. Returns compact rows and totals for everything that matched, so the totals are complete even when the rows are paged. Indicators read Name:severity, 1 low to 3 critical, or Name alone when PerfectScale sent no severity. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         ...filterArgs,
         ...rankArgs,
-        view: z
-            .enum(['summary', 'recommendations'])
-            .default('summary')
-            .describe('recommendations adds current and recommended CPU and memory per container.'),
+        view: z.enum(['summary', 'recommendations']).default('summary').describe('recommendations adds current and recommended CPU and memory per container.'),
     }),
     limit: { default: 20, max: 100 },
     async run(args, page, { ps }) {
@@ -182,8 +166,7 @@ const listWorkloads = listTool({
 const summarizeWorkloads = listTool({
     name: 'ps_summarize_workloads',
     title: 'Summarize workloads',
-    description:
-        `Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
+    description: `Roll one cluster's workloads up by namespace, type, automation status, indicator or a label, with cost, waste and savings per group. Use it to find where waste or risk concentrates before listing workloads. ${MISSING_FIGURES} ${LABEL_KEY_FORMS}`,
     filters: z.object({
         ...scopeArgs,
         group_by: z
@@ -234,8 +217,7 @@ const summarizeWorkloads = listTool({
 const getWorkload = readTool({
     name: 'ps_get_workload',
     title: 'Get workload',
-    description:
-        'Everything about one workload: per-container usage percentiles, current and recommended requests and limits, indicators, labels and cost.',
+    description: 'Everything about one workload: per-container usage percentiles, current and recommended requests and limits, indicators, labels and cost.',
     input: z.object({
         cluster: scopeArgs.cluster,
         workload_id: z.string().min(1).describe('The id of a row from ps_list_workloads.'),

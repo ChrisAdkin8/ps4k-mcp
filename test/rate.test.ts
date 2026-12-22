@@ -51,11 +51,7 @@ test('parseRateHeaders reads an epoch reset as an instant, a countdown as the in
         retryAfterMs: null,
     });
     assert.deepEqual(
-        parseRateHeaders(
-            headers({ 'X-RateLimit-Limit-Minute': '10', 'X-RateLimit-Remaining-Minute': '3', 'RateLimit-Remaining': '5' }),
-            SENT,
-            NOW,
-        ),
+        parseRateHeaders(headers({ 'X-RateLimit-Limit-Minute': '10', 'X-RateLimit-Remaining-Minute': '3', 'RateLimit-Remaining': '5' }), SENT, NOW),
         { limit: 10, remaining: 3, reset: null, retryAfterMs: null },
     );
 });
@@ -97,10 +93,18 @@ test('a count taken with a later gateway reset starts a window and leaves room f
 test('a countdown reset opens a window by its early end only, so an answer that was merely slow stays in the window it was sent in', () => {
     const budget = budgetOf(0, NOW + 60_000);
     const answer = (countdown: string, sentAtMs: number, nowMs: number) =>
-        observe(budget, { window: 3, limited: false, headers: parseRateHeaders(headers({ 'RateLimit-Remaining': '8', 'RateLimit-Reset': countdown }), sentAtMs, nowMs) }, nowMs);
+        observe(
+            budget,
+            { window: 3, limited: false, headers: parseRateHeaders(headers({ 'RateLimit-Remaining': '8', 'RateLimit-Reset': countdown }), sentAtMs, nowMs) },
+            nowMs,
+        );
 
     assert.deepEqual(answer('59', NOW, NOW + 3_000), { ...budget, inFlight: 1 }, 'sent with 59 s left, arrived 3 s later');
-    assert.deepEqual(answer('59', NOW + 2_001, NOW + 5_000), { limit: 10, remaining: 7, resetAtMs: NOW + 64_000, window: 4, inFlight: 1 }, 'sent after the reset the budget holds could have been counted');
+    assert.deepEqual(
+        answer('59', NOW + 2_001, NOW + 5_000),
+        { limit: 10, remaining: 7, resetAtMs: NOW + 64_000, window: 4, inFlight: 1 },
+        'sent after the reset the budget holds could have been counted',
+    );
 });
 
 test('inside a window an answer never raises the count, and moves the reset only into the range it names', () => {
@@ -110,7 +114,11 @@ test('inside a window an answer never raises the count, and moves the reset only
 
     assert.deepEqual(answer({ earliestMs: NOW + 28_000, latestMs: NOW + 33_000 }), sameWindow(NOW + 30_000), 'the reset the budget holds is in range');
     assert.deepEqual(answer({ earliestMs: NOW + 20_000, latestMs: NOW + 25_000 }), sameWindow(NOW + 25_000), 'the window ends earlier than the budget held');
-    assert.deepEqual(answer({ earliestMs: NOW + 30_400, latestMs: NOW + 39_000 }), sameWindow(NOW + 30_400), 'later by the early end, within the second a header rounds to, and not by the 8.6 s the answer took');
+    assert.deepEqual(
+        answer({ earliestMs: NOW + 30_400, latestMs: NOW + 39_000 }),
+        sameWindow(NOW + 30_400),
+        'later by the early end, within the second a header rounds to, and not by the 8.6 s the answer took',
+    );
     assert.deepEqual(answer(at(NOW + 31_000)), sameWindow(NOW + 31_000));
     assert.deepEqual(answer(at(NOW + 31_001)), { limit: 10, remaining: 8, resetAtMs: NOW + 31_001, window: 4, inFlight: 1 });
 });
@@ -139,7 +147,11 @@ test('a 429 closes the budget until the time the gateway names, or for 60 second
     assert.deepEqual(limited({ retryAfterMs: 12_000 }), closedUntil(NOW + 12_000));
     assert.deepEqual(limited({ retryAfterMs: 12_000, remaining: 0, reset: at(NOW + 45_000) }), closedUntil(NOW + 12_000));
     assert.deepEqual(limited({ remaining: 0, reset: at(NOW + 45_000) }), closedUntil(NOW + 45_000));
-    assert.deepEqual(limited({ remaining: 0, reset: { earliestMs: NOW + 41_000, latestMs: NOW + 45_000 } }), closedUntil(NOW + 45_000), 'a countdown closes the budget to its late end');
+    assert.deepEqual(
+        limited({ remaining: 0, reset: { earliestMs: NOW + 41_000, latestMs: NOW + 45_000 } }),
+        closedUntil(NOW + 45_000),
+        'a countdown closes the budget to its late end',
+    );
     assert.deepEqual(limited({ remaining: 0, reset: at(NOW - 5_000) }), closedUntil(NOW + 60_000));
     assert.deepEqual(limited({}), closedUntil(NOW + 60_000));
     assert.deepEqual(limited({}, 1), closedUntil(NOW + 60_000), 'a 429 for a request of an earlier window closes the budget too');

@@ -7,10 +7,7 @@ import { createLogger, createRedactor, sdkLogger } from '../src/log.js';
 test('the redactor removes every known secret, including ones added later and JSON-escaped forms', () => {
     const redactor = createRedactor([new Secret('client-"secret"')]);
     redactor.add(new Secret('access-token-1'));
-    assert.equal(
-        redactor.scrub('a client-"secret"  b {"x":"client-\\"secret\\""} c access-token-1'),
-        'a [redacted]  b {"x":"[redacted]"} c [redacted]',
-    );
+    assert.equal(redactor.scrub('a client-"secret"  b {"x":"client-\\"secret\\""} c access-token-1'), 'a [redacted]  b {"x":"[redacted]"} c [redacted]');
 });
 
 test('a removed secret is no longer redacted in any form, and a second secret with the same value keeps it redacted', () => {

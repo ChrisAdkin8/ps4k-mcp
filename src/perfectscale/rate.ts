@@ -61,8 +61,7 @@ const SKEW_MS = 250;
  * Decide whether one request may go out now. `maxWaitMs` is what the caller may still wait.
  */
 export function admit(budget: Budget, nowMs: number, maxWaitMs: number): Admission {
-    const current =
-        nowMs >= budget.resetAtMs ? { ...budget, remaining: budget.limit, resetAtMs: nowMs + WINDOW_MS, window: budget.window + 1 } : budget;
+    const current = nowMs >= budget.resetAtMs ? { ...budget, remaining: budget.limit, resetAtMs: nowMs + WINDOW_MS, window: budget.window + 1 } : budget;
     if (current.remaining > 0) return { kind: 'send', budget: { ...current, remaining: current.remaining - 1, inFlight: current.inFlight + 1 } };
     const wait = current.resetAtMs - nowMs + SKEW_MS;
     return wait <= maxWaitMs ? { kind: 'wait', ms: wait } : { kind: 'reject', retryInSeconds: Math.ceil(wait / 1000) };

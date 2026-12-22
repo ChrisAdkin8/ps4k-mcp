@@ -64,6 +64,11 @@ export const ENV = {
         default: '30',
         doc: 'Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time.',
     },
+    PS4K_MCP_CALL_TIMEOUT_SECONDS: {
+        modes: ['stdio', 'http'],
+        default: '50',
+        doc: 'Longest one tool call runs, in total: rate limit waits, requests and retries together. A call that reaches it fails and says so. Keep it below the tool timeout of your MCP client, which is often 60 seconds.',
+    },
     PS4K_MCP_MAX_RESULT_CHARS: { modes: ['stdio', 'http'], default: '24000', doc: 'Size budget of one tool result.' },
     PS4K_MCP_HTTP_HOST: { modes: ['http'], default: '127.0.0.1', doc: 'Bind address in `http` mode.' },
     PS4K_MCP_HTTP_PORT: { modes: ['http'], default: '3000', doc: 'Port in `http` mode.' },
@@ -93,7 +98,8 @@ export interface Policy {
     /** Longest one tool call sleeps for rate budget in total before failing fast. */
     readonly maxWaitMs: number;
     readonly maxResultChars: number;
-    readonly requestTimeoutMs: number;
+    /** Longest one tool call runs in total, waits and requests together. Every request of the call is cut off when it is reached. */
+    readonly callTimeoutMs: number;
     readonly cacheEntries: number;
 }
 
@@ -138,7 +144,6 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const HTTP_TOKEN = /^[\x21-\x2b\x2d-\x7e]{16,}$/;
 
 /** Fixed, not configurable. */
-const REQUEST_TIMEOUT_MS = 60_000;
 const CACHE_ENTRIES = 32;
 
 /**
@@ -183,7 +188,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, mo
         cacheTtlMs: integer('PS4K_MCP_CACHE_TTL_SECONDS') * 1000,
         maxWaitMs: integer('PS4K_MCP_MAX_WAIT_SECONDS') * 1000,
         maxResultChars: integer('PS4K_MCP_MAX_RESULT_CHARS'),
-        requestTimeoutMs: REQUEST_TIMEOUT_MS,
+        callTimeoutMs: integer('PS4K_MCP_CALL_TIMEOUT_SECONDS', 3600) * 1000,
         cacheEntries: CACHE_ENTRIES,
     };
 

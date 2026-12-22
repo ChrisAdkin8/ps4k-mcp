@@ -5,7 +5,7 @@ import { CLUSTERS, nodeGroup, PROD, WORKLOADS } from './fixtures.js';
 import { type CallResult, connect, type Harness, TEST_SECRET } from './harness.js';
 
 const MANY = Array.from({ length: 7 }, (_, i) => ({ id: String(i), uid: `00000000-0000-4000-8000-00000000000${i}`, name: `cluster-${i}-${'x'.repeat(60)}` }));
-const POLICY = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 };
+const POLICY = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, callTimeoutMs: 600_000, cacheEntries: 32 };
 
 async function walk(h: Harness, tool: string, args: Record<string, unknown>): Promise<{ pages: CallResult[]; rows: unknown[] }> {
     const pages: CallResult[] = [];
@@ -25,8 +25,14 @@ test('walking next_cursor over an unpaged list returns every row once from one u
     const h = await connect();
     h.fake.seedClusters(MANY);
     const { pages, rows } = await walk(h, 'ps_list_clusters', { limit: 3 });
-    assert.deepEqual(pages.map((page) => page.json?.returned), [3, 3, 1]);
-    assert.deepEqual((rows as { name: string }[]).map((row) => row.name), MANY.map((cluster) => cluster.name));
+    assert.deepEqual(
+        pages.map((page) => page.json?.returned),
+        [3, 3, 1],
+    );
+    assert.deepEqual(
+        (rows as { name: string }[]).map((row) => row.name),
+        MANY.map((cluster) => cluster.name),
+    );
     assert.equal(h.fake.count('GET /clusters'), 1);
     await h.close();
 });
@@ -53,7 +59,10 @@ test('a result over the size budget is trimmed and the cursor resumes at the fir
     assert.equal(first.json?.note, 'Trimmed to fit the result size budget. Continue with next_cursor.');
 
     const { rows } = await walk(h, 'ps_list_clusters', { limit: 5 });
-    assert.deepEqual((rows as { name: string }[]).map((row) => row.name), MANY.map((cluster) => cluster.name));
+    assert.deepEqual(
+        (rows as { name: string }[]).map((row) => row.name),
+        MANY.map((cluster) => cluster.name),
+    );
     assert.equal(h.fake.count('GET /clusters'), 1);
     await h.close();
 });
@@ -114,7 +123,10 @@ test('a call refused for the rate limit says that nothing was sent only when the
 
     const partial = await h.call('ps_get_cluster', { cluster: PROD });
     assert.equal(partial.isError, true);
-    assert.equal(partial.text, `${RATE_LIMIT} The next request is possible in 61 seconds. This call stopped after 1 request, and its next one was not sent. ${CACHED}`);
+    assert.equal(
+        partial.text,
+        `${RATE_LIMIT} The next request is possible in 61 seconds. This call stopped after 1 request, and its next one was not sent. ${CACHED}`,
+    );
     assert.deepEqual(
         h.fake.requests.slice(9).map((request) => request.operation),
         ['GET /clusters'],
@@ -148,7 +160,10 @@ test('a 429 without any header is reported as a refusal by PerfectScale, and the
     assert.equal((await h.call('ps_list_clusters')).isError, false);
     const throttled = await h.call('ps_alert_summary');
     assert.equal(throttled.isError, true);
-    assert.equal(throttled.text, `PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 60 seconds. ${CACHED}`);
+    assert.equal(
+        throttled.text,
+        `PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 60 seconds. ${CACHED}`,
+    );
     assert.equal(h.fake.requests.length, 3);
 
     const held = await h.call('ps_list_alert_rules');
@@ -217,7 +232,10 @@ test('a 429 from upstream is honoured', async () => {
     h.fake.failNext('GET /clusters', { status: 429, body: { message: 'API rate limit exceeded' }, headers: { 'Retry-After': '45' } });
     const result = await h.call('ps_list_clusters');
     assert.equal(result.isError, true);
-    assert.equal(result.text, `PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 45 seconds. ${CACHED}`);
+    assert.equal(
+        result.text,
+        `PerfectScale refused a request with HTTP 429, so its rate limit is reached. The next request is possible in 45 seconds. ${CACHED}`,
+    );
     assert.equal(h.fake.count('GET /clusters'), 1);
     await h.close();
 });
@@ -250,7 +268,10 @@ test('a 408 on the auth call is described as a 408 on a data call is, as worth o
     h.fake.failNext('GET /clusters', { status: 408, body: { message: 'Request Timeout' } });
     const atData = await h.call('ps_list_clusters');
     assert.deepEqual([atAuth.text, atData.text], [TIMED_OUT, TIMED_OUT]);
-    assert.deepEqual(h.fake.requests.map((request) => request.operation), ['POST /auth/public_auth', 'POST /auth/public_auth', 'GET /clusters']);
+    assert.deepEqual(
+        h.fake.requests.map((request) => request.operation),
+        ['POST /auth/public_auth', 'POST /auth/public_auth', 'GET /clusters'],
+    );
     await h.close();
 });
 
@@ -294,10 +315,15 @@ test('a response whose body fails after the headers is a retryable failure, not 
     h.fake.cutNext('GET /alerts/summary');
     const cut = await h.call('ps_alert_summary');
     assert.equal(cut.isError, true);
-    assert.equal(cut.text, 'The call to PerfectScale failed or timed out, or this server failed while handling it. One retry later may succeed, and it costs one API request.');
+    assert.equal(
+        cut.text,
+        'The call to PerfectScale failed or timed out, or this server failed while handling it. One retry later may succeed, and it costs one API request.',
+    );
     const events = h.logLines.map((line) => JSON.parse(line) as { level: string; event: string; operation?: string; outcome?: string });
     assert.deepEqual(
-        events.filter((event) => event.level !== 'info' || event.event === 'tool_call').map(({ level, event, operation, outcome }) => ({ level, event, operation, outcome })),
+        events
+            .filter((event) => event.level !== 'info' || event.event === 'tool_call')
+            .map(({ level, event, operation, outcome }) => ({ level, event, operation, outcome })),
         [
             { level: 'warn', event: 'upstream_body_failed', operation: 'GET /alerts/summary', outcome: undefined },
             { level: 'info', event: 'tool_call', operation: undefined, outcome: 'unavailable' },
@@ -320,10 +346,16 @@ test('each error-body dialect and status reaches the model as an instruction', a
         status: 400,
         body: { type: 'about:blank', title: 'Bad Request', status: 400, code: 'invalid_period', retryable: false, detail: 'period must look like 30d' },
     });
-    assert.equal((await call()).text, 'PerfectScale rejected the request (400 invalid_period): period must look like 30d. Correct the arguments and call ps_get_cluster again.');
+    assert.equal(
+        (await call()).text,
+        'PerfectScale rejected the request (400 invalid_period): period must look like 30d. Correct the arguments and call ps_get_cluster again.',
+    );
 
     h.fake.failNext(op, { status: 400, body: { message: 'Validation failed', errors: [{ field: 'period', message: 'unknown unit' }] } });
-    assert.equal((await call()).text, 'PerfectScale rejected the request (400): Validation failed. period: unknown unit. Correct the arguments and call ps_get_cluster again.');
+    assert.equal(
+        (await call()).text,
+        'PerfectScale rejected the request (400): Validation failed. period: unknown unit. Correct the arguments and call ps_get_cluster again.',
+    );
 
     h.fake.failNext(op, { status: 400, body: { message: 'Bad request', error: 'period' } });
     assert.equal((await call()).text, 'PerfectScale rejected the request (400): Bad request. period. Correct the arguments and call ps_get_cluster again.');
@@ -341,7 +373,17 @@ test('each error-body dialect and status reaches the model as an instruction', a
     assert.equal((await call()).text, 'PerfectScale failed with HTTP 500. Retrying the same call is unlikely to help.');
 
     h.clock.advance(60_000);
-    h.fake.failNext(op, { status: 422, body: { type: 'about:blank', title: 'Unprocessable Entity', status: 422, code: 'report_rebuilding', retryable: true, detail: 'The report is being rebuilt' } });
+    h.fake.failNext(op, {
+        status: 422,
+        body: {
+            type: 'about:blank',
+            title: 'Unprocessable Entity',
+            status: 422,
+            code: 'report_rebuilding',
+            retryable: true,
+            detail: 'The report is being rebuilt',
+        },
+    });
     assert.equal(
         (await call()).text,
         'PerfectScale rejected the request (422 report_rebuilding): The report is being rebuilt. PerfectScale marks this as retryable, so the same call may succeed later. A retry costs an API request.',
@@ -464,14 +506,20 @@ test('a number PerfectScale omits or mistypes is left out of the result, never r
             started_at: '2026-12-20T08:00:00Z',
             cluster_uid: PROD,
             workload_name: 'api',
-            container: { name: 'app', cpu: { cpuCoresRequest: 500, recommendCpuCoresRequest: 250, cpuCoresLimits: null, recommendCpuCoresLimits: 1000 }, memory: { memMiBRequest: 'n/a' } },
+            container: {
+                name: 'app',
+                cpu: { cpuCoresRequest: 500, recommendCpuCoresRequest: 250, cpuCoresLimits: null, recommendCpuCoresLimits: 1000 },
+                memory: { memMiBRequest: 'n/a' },
+            },
         },
     ]);
     assert.deepEqual((await h.call('ps_list_automation_events')).json?.events, [
         { at: '2026-12-20T08:00:00Z', cluster: PROD, workload: 'api', container: 'app', cpu_request: { before: 500, after: 250 }, cpu_limit: { after: 1000 } },
     ]);
 
-    h.fake.seed('POST /realized-savings/clusters', [{ clusterUid: PROD, name: 'prod-us-east-1', realizedSavings: { amount: '10.00', currency: 'USD' }, cpuCoreHoursSaved: { pct: 4 } }]);
+    h.fake.seed('POST /realized-savings/clusters', [
+        { clusterUid: PROD, name: 'prod-us-east-1', realizedSavings: { amount: '10.00', currency: 'USD' }, cpuCoreHoursSaved: { pct: 4 } },
+    ]);
     assert.deepEqual((await h.call('ps_realized_savings_breakdown', { group_by: 'cluster' })).json?.rows, [
         { cluster_uid: PROD, name: 'prod-us-east-1', realized_savings: 10, cpu_core_hours_saved: { pct: 4 } },
     ]);
@@ -488,6 +536,8 @@ test('a number PerfectScale omits or mistypes is left out of the result, never r
     ]);
     const [row] = (await h.call('ps_list_node_groups', { cluster: PROD })).json?.node_groups as Record<string, unknown>[];
     assert.deepEqual([row?.nodes, row?.cpu_cores_avg, row?.mem_mib_avg], [{ min: 2, max: 6 }, { used: 4.25 }, { requested: 32768, used: 20000 }]);
-    assert.deepEqual((row?.recommendation as { node_types: unknown[] }).node_types, [{ instance_type: 'm6g.xlarge', hourly_cost: 0.62, savings: 410.4, savings_pct: 47.5 }]);
+    assert.deepEqual((row?.recommendation as { node_types: unknown[] }).node_types, [
+        { instance_type: 'm6g.xlarge', hourly_cost: 0.62, savings: 410.4, savings_pct: 47.5 },
+    ]);
     await h.close();
 });

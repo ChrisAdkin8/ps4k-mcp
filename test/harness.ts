@@ -42,7 +42,7 @@ export function testConfig(overrides?: Partial<Pick<Config, 'allowDestructive' |
             clientSecret: new Secret(TEST_SECRET),
         },
         allowDestructive: false,
-        policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 },
+        policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, callTimeoutMs: 600_000, cacheEntries: 32 },
         transport: { kind: 'stdio' },
         ...overrides,
     };

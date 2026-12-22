@@ -65,7 +65,7 @@ test('every operation in spec/operations.json is an endpoint, the auth call, or 
     for (const [operation, reason] of Object.entries(notExposed)) assert.ok(reason.length > 20, `${operation} states why it is not exposed`);
 });
 
-test('the Node version the package declares is the one the Docker image, the README, the type definitions and the lockfile use', () => {
+test('the Node version the package declares is the one the Docker image, CI, the README, the type definitions and the lockfile use', () => {
     const file = (name: string): string => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
     const manifest = JSON.parse(file('package.json')) as { engines: { node: string }; devDependencies: Record<string, string> };
     const lock = JSON.parse(file('package-lock.json')) as { packages: Record<string, { version?: string; engines?: { node: string } }> };
@@ -73,12 +73,13 @@ test('the Node version the package declares is the one the Docker image, the REA
     assert.deepEqual(
         {
             image: [...file('Dockerfile').matchAll(/^FROM node:(\d+)/gm)].map((match) => match[1]),
+            ci: [...file('.github/workflows/ci.yml').matchAll(/node-version: '(\d+)'/g)].map((match) => match[1]),
             readme: /It needs Node\.js (\d+) or later\./.exec(file('README.md'))?.[1],
             types: /^\^(\d+)\./.exec(manifest.devDependencies['@types/node'] ?? '')?.[1],
             installedTypes: lock.packages['node_modules/@types/node']?.version?.split('.')[0],
             lockEngines: lock.packages['']?.engines?.node,
         },
-        { image: [declared, declared], readme: declared, types: declared, installedTypes: declared, lockEngines: manifest.engines.node },
+        { image: [declared, declared], ci: [declared], readme: declared, types: declared, installedTypes: declared, lockEngines: manifest.engines.node },
     );
 });
 
@@ -106,7 +107,8 @@ test('every advertised input schema is closed at every object level, and label m
         tools.flatMap((tool) => openObjects(tool.inputSchema, tool.name)),
         [],
     );
-    const schemaOf = (name: string) => tools.find((tool) => tool.name === name)?.inputSchema as { properties: Record<string, { additionalProperties?: unknown }> };
+    const schemaOf = (name: string) =>
+        tools.find((tool) => tool.name === name)?.inputSchema as { properties: Record<string, { additionalProperties?: unknown }> };
     assert.deepEqual(
         ['filters', 'exclude'].map((key) => schemaOf('ps_list_alerts').properties[key]?.additionalProperties),
         [false, false],

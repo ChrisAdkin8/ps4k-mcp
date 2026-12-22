@@ -249,10 +249,7 @@ const metaSchema = z
  * Reads `next` and `total` only, which every paging dialect names the same way.
  */
 export function pageOf<S extends z.ZodType>(item: S): (body: unknown) => UpstreamPage<z.output<S>, undefined>;
-export function pageOf<S extends z.ZodType, X extends z.ZodType>(
-    item: S,
-    extra: X,
-): (body: unknown) => UpstreamPage<z.output<S>, z.output<X>>;
+export function pageOf<S extends z.ZodType, X extends z.ZodType>(item: S, extra: X): (body: unknown) => UpstreamPage<z.output<S>, z.output<X>>;
 export function pageOf(item: z.ZodType, extra?: z.ZodType): (body: unknown) => UpstreamPage<unknown, unknown> {
     const envelope = z.looseObject({ data: z.array(item), meta: z.unknown() });
     return (body) => {

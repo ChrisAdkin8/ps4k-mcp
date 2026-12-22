@@ -11,7 +11,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write \"{src,test,scripts}/**/*.{ts,mjs}\" eslint.config.mjs",
+    "format:check": "prettier --check \"{src,test,scripts}/**/*.{ts,mjs}\" eslint.config.mjs",
     "test": "npm run typecheck && npm run build && node --import tsx --test \"test/**/*.test.ts\"",
+    "test:live": "npm run build && node --import tsx --test test/live.ts",
+    "check": "npm run lint && npm run format:check && npm test",
     "docs": "tsx scripts/readme-tables.ts --write",
     "spec:refresh": "node scripts/spec-refresh.mjs"
   },
@@ -21,9 +26,13 @@
     "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^22.0.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
     "tsx": "^4.0.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.77.0"
   }
 }

@@ -1,115 +1,174 @@
 # ps4k-mcp
 
-An MCP server for the [PerfectScale for Kubernetes](https://www.perfectscale.io/) public API. It lets an AI agent list clusters, find workload waste and risk, read node group and unevictable pod recommendations, review automation and realized savings, and read alerts.
+Ask an AI assistant about the cost, waste and health of your Kubernetes clusters.
 
-The server is read-only by default. It runs locally over stdio, or as a hosted Streamable HTTP endpoint, from the same build.
+This is an MCP server for the [PerfectScale for Kubernetes](https://www.perfectscale.io/) public API. MCP, the Model Context Protocol, is the standard way to give an assistant such as Claude new tools. The server can list clusters, find wasteful or risky workloads, read node group and unevictable pod recommendations, review automation and realized savings, and read alerts.
 
-## 1. Create a PerfectScale API token
+It is read-only unless you [turn on the delete tool](#deleting-a-cluster).
+
+- **Use it on your own computer:** follow the quick start below.
+- **Host it for a team:** see [docs/hosting.md](docs/hosting.md).
+- **Change the code:** see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Quick start with Claude Code
+
+You need [Claude Code](https://code.claude.com/docs), Git, and a PerfectScale account with access to the Public API. It needs Node.js 22 or later. In PerfectScale, the Public API is part of the EXPERT package.
+
+### 1. Create a PerfectScale API token
 
 1. In PerfectScale, open **More**, then **Settings**, then **API Tokens**, and select **Create Token**.
 2. Select the **Read Only** role.
 3. Copy the **Token ID** and the **Token Secret**. PerfectScale shows the secret only once.
 
-PerfectScale allows 10 API requests per minute per token. Give this server its own token, so that other scripts do not spend its budget.
+Give this server its own token. PerfectScale limits requests per token, so a shared one can run out.
 
-## 2. Run locally over stdio
-
-Build the server once. It needs Node.js 22 or later.
+### 2. Build the server
 
 ```sh
-git clone <this repository> ps4k-mcp
+git clone https://github.com/ChrisAdkin8/ps4k-mcp.git
 cd ps4k-mcp
 npm ci
 npm run build
 ```
 
-### Claude Code
+### 3. Add it to Claude Code
 
-Register the server for your user:
+Run this in the same folder, in bash or zsh. Copy the whole block, including the braces, which make the shell read all of it before it asks you anything.
+
+If you use a self-hosted edition of PerfectScale, first add this line directly above the one that starts with `-- node`, with the API address of your edition: `--env PERFECTSCALE_BASE_URL=https://YOUR_API_ADDRESS \`
 
 ```sh
-claude mcp add perfectscale \
-  --env PERFECTSCALE_CLIENT_ID=<token id> \
-  --env PERFECTSCALE_CLIENT_SECRET=<token secret> \
-  -- node /absolute/path/to/ps4k-mcp/dist/main.js
+{
+  printf 'Token ID: '; read -r PS_ID
+  printf 'Token Secret: '; read -rs PS_SECRET; echo
+  claude mcp add perfectscale --scope user \
+    --env PERFECTSCALE_CLIENT_ID="$PS_ID" \
+    --env PERFECTSCALE_CLIENT_SECRET="$PS_SECRET" \
+    -- node "$PWD/dist/main.js"
+  unset PS_ID PS_SECRET
+}
 ```
 
-Inside this repository, the checked-in `.mcp.json` registers the same server for the project. It reads `PERFECTSCALE_CLIENT_ID` and `PERFECTSCALE_CLIENT_SECRET` from your shell environment, so export both before you start Claude Code.
+Paste the ID and the secret when it asks, so that neither ends up in your shell history. The secret stays invisible.
 
-### Claude Desktop
+`--scope user` makes the server available in all your projects. Without it, Claude Code adds the server to the current folder only. If you move the `ps4k-mcp` folder later, remove the server and add it again.
 
-Add the server to `claude_desktop_config.json`. On macOS the file is in `~/Library/Application Support/Claude/`. On Windows it is in `%APPDATA%\Claude\`.
+### 4. Check that it works
+
+Open a folder other than `ps4k-mcp`, which has [its own entry](#working-inside-this-repository). Start `claude` there and accept the question about trusting the folder, if it asks. Then type:
+
+> List my PerfectScale clusters.
+
+If you see your clusters, you are done. If not, leave Claude Code and run this in the same folder:
+
+```sh
+claude mcp get perfectscale
+```
+
+`Connected` means that the server starts, so the token is the likely problem. For anything else, see [Troubleshooting](#troubleshooting).
+
+## What to ask
+
+- Which workloads in `prod` waste the most money?
+- What CPU and memory does PerfectScale recommend for `checkout`, and how does that compare with its peak usage?
+- Which pods stop nodes in `prod` from scaling down, and why?
+- How much did automation save last month, by cluster?
+- Which high-severity alerts are active?
+
+## Other MCP clients
+
+First do steps 1 and 2 of the quick start. Then add this entry to your client's configuration file. Replace all three values in capitals. To get the path, run `echo "$PWD/dist/main.js"` in the `ps4k-mcp` folder. On Windows, write it with forward slashes, for example `C:/Users/you/ps4k-mcp/dist/main.js`, because a backslash breaks the file. For a self-hosted edition of PerfectScale, also add `PERFECTSCALE_BASE_URL` to `env`, with its API address.
 
 ```json
 {
   "mcpServers": {
     "perfectscale": {
       "command": "node",
-      "args": ["/absolute/path/to/ps4k-mcp/dist/main.js"],
+      "args": ["REPLACE_WITH_FULL_PATH/dist/main.js"],
       "env": {
-        "PERFECTSCALE_CLIENT_ID": "<token id>",
-        "PERFECTSCALE_CLIENT_SECRET": "<token secret>"
+        "PERFECTSCALE_CLIENT_ID": "REPLACE_WITH_TOKEN_ID",
+        "PERFECTSCALE_CLIENT_SECRET": "REPLACE_WITH_TOKEN_SECRET"
       }
     }
   }
 }
 ```
 
-Restart Claude Desktop after you save the file.
+| Client | Configuration file |
+| --- | --- |
+| Claude Desktop on macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Claude Desktop on Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Cursor, one project | `.cursor/mcp.json` in the project |
+| Cursor, every project | `~/.cursor/mcp.json` |
 
-### Cursor
+If the file already has an `mcpServers` object, add only the `perfectscale` part to it. Restart the client after you save the file, then ask it to list your PerfectScale clusters. If the client cannot find `node`, replace `"node"` with the full path that `command -v node` prints (`where node` on Windows).
 
-Add the same `mcpServers` entry to `.cursor/mcp.json` in your project, or to `~/.cursor/mcp.json` for every project.
+## Privacy and security
 
-## 3. Run as a hosted HTTP endpoint with Docker
+- **Results go to your assistant's AI model.** They include cluster, namespace and workload names, labels, annotations and costs. They also include the names of people who created alert rules or muted findings, and notification settings. Check that your organization allows this.
+- **Your token secret is stored as plain text** in your client's configuration. Claude Code uses `~/.claude.json`. Do not commit or share that file.
+- **The server hides its own credentials.** It removes the token secret and its access tokens from results and logs. It does not remove anything else, such as a password that somebody put in a label.
+- **The server contacts only the PerfectScale API**, at the address in `PERFECTSCALE_BASE_URL`. It sends no usage data anywhere else.
+- **Text in your cluster can try to mislead the model**, for example a label that contains instructions. Use a Read Only token, so that a misled model cannot change anything in PerfectScale.
 
-Build the image and run it with a bearer token that MCP clients must send:
+If a secret leaks, delete that token in PerfectScale and create a new one.
+
+## Troubleshooting
+
+| What you see | Likely cause | What to do |
+| --- | --- | --- |
+| `Connection closed` or `Failed to connect` | The path to `dist/main.js` is wrong, the server is not built, or a setting is missing. | Run `claude mcp get perfectscale` and check the path. If it is wrong, remove the server and repeat step 3 of the quick start in the right folder. If it is right, [start the server by hand](#start-the-server-by-hand). |
+| `Not checked (folder not trusted)` | Claude Code does not trust this folder yet. | Run `claude` in the folder, accept the question, and check again. |
+| `PerfectScale refused the API credentials` | The token ID or secret is wrong, or was deleted. Inside this repository, the two variables may not be set. | Remove the server and add it again with a valid token. Inside this repository, see [below](#working-inside-this-repository). |
+| `PerfectScale denied access (403)` | Your PerfectScale package may lack the Public API, or the token's role is too low. | Ask your PerfectScale administrator. |
+| `rate limit reached` or `HTTP 429` | The token has used its requests for this minute. | Wait for the number of seconds in the message. |
+| `reached its time limit` | PerfectScale was slow, or the call had to wait for the rate limit. | Try again later. |
+| `The call to PerfectScale failed or timed out` | A network problem, a proxy or firewall, or a PerfectScale outage. | Check that this computer can reach the API address, then try again. |
+| `a shape this server does not understand` | PerfectScale changed its API, or this server has a bug. | Update the server. If the message remains, open an issue and include it. |
+| `Not found`, with a list of cluster names | The cluster name is misspelled, or the token cannot see that cluster. | Use a name from the list. |
+
+To remove the server from Claude Code, run `claude mcp remove perfectscale --scope user`.
+
+### Update the server
+
+Run this in the `ps4k-mcp` folder, then reconnect with `/mcp` in Claude Code or restart your client:
 
 ```sh
-docker build -t ps4k-mcp .
-export PS4K_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
-docker run --rm -p 3000:3000 \
-  -e PERFECTSCALE_CLIENT_ID -e PERFECTSCALE_CLIENT_SECRET -e PS4K_MCP_HTTP_TOKEN \
-  ps4k-mcp
+git pull
+npm ci
+npm run build
 ```
 
-The MCP endpoint is `POST /mcp`. `GET /healthz` answers `200` without authentication.
+### Start the server by hand
 
-The server speaks plain HTTP. Terminate TLS in a proxy or a load balancer in front of it, so that the bearer token and the results do not cross the network in clear text.
-
-Connect Claude Code to it:
+Run this in the `ps4k-mcp` folder. The dummy values are enough to start it:
 
 ```sh
-claude mcp add --transport http perfectscale https://ps4k.example.internal/mcp \
-  --header "Authorization: Bearer <PS4K_MCP_HTTP_TOKEN>"
+PERFECTSCALE_CLIENT_ID=x PERFECTSCALE_CLIENT_SECRET=x node dist/main.js
 ```
 
-The image binds to `0.0.0.0`. On any address other than loopback the server refuses to start without `PS4K_MCP_HTTP_TOKEN`. The token must be at least 16 visible ASCII characters with no space and no comma, which the `openssl` command above satisfies. One exception exists. Some platforms, such as Cloud Run with IAM, authenticate callers in a proxy and use the `Authorization` header for their own token. There, set `PS4K_MCP_HTTP_BEHIND_PROXY=true` instead of a token. The server then checks no token and logs a warning at startup. It refuses to start with both a token and that flag, because it could never check the token.
+A healthy server prints a line that contains `serving_stdio`, then waits. Press Ctrl+C to stop it. `Cannot find module` means that you need to build it. Any other problem is named in the output.
 
-When `PS4K_MCP_HTTP_PORT` is unset, the server listens on `PORT` if the platform sets it, as Cloud Run does.
+### Working inside this repository
 
-All HTTP callers share one PerfectScale token, one rate budget and one cache. The delete switch applies to every caller.
+The repository has its own `.mcp.json`, which also defines a server called `perfectscale`. When you start `claude` in this folder, it asks you to approve that entry. If you decline, your own entry stays in use. If you approve, the repository's entry replaces the one you added with `--scope user`, in this folder only.
 
-## Configuration
+The repository's entry reads the token from your shell, so build the server and set both variables before you start Claude Code here:
 
-<!-- config-table:start -->
-| Variable | Mode | Default | Meaning |
-| --- | --- | --- | --- |
-| `PERFECTSCALE_CLIENT_ID` | both | required | API token ID. |
-| `PERFECTSCALE_CLIENT_SECRET` | both | required | API token secret. Never logged or returned. |
-| `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password. The server follows no redirect from it. |
-| `PS4K_MCP_ALLOW_DELETE` | both | `false` | `true` registers `ps_delete_cluster`. The token then needs a role above Read Only. |
-| `PS4K_MCP_CACHE_TTL_SECONDS` | both | `300` | How long a fetched result is reused. |
-| `PS4K_MCP_MAX_WAIT_SECONDS` | both | `30` | Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time. |
-| `PS4K_MCP_MAX_RESULT_CHARS` | both | `24000` | Size budget of one tool result. |
-| `PS4K_MCP_HTTP_HOST` | http | `127.0.0.1` | Bind address in `http` mode. |
-| `PS4K_MCP_HTTP_PORT` | http | `3000` | Port in `http` mode. |
-| `PORT` | http | none | Port in `http` mode when `PS4K_MCP_HTTP_PORT` is unset. Cloud Run sets it. |
-| `PS4K_MCP_HTTP_TOKEN` | http | none | Bearer token MCP clients must send. At least 16 visible ASCII characters, with no space and no comma. Required on a non-loopback host unless `PS4K_MCP_HTTP_BEHIND_PROXY=true`. |
-| `PS4K_MCP_HTTP_BEHIND_PROXY` | http | `false` | `true` lets a non-loopback host start without a token, for platforms whose proxy authenticates callers and owns the `Authorization` header (for example Cloud Run with IAM). It cannot be combined with `PS4K_MCP_HTTP_TOKEN`. |
-<!-- config-table:end -->
+```sh
+{
+  printf 'Token ID: '; read -r PERFECTSCALE_CLIENT_ID
+  printf 'Token Secret: '; read -rs PERFECTSCALE_CLIENT_SECRET; echo
+  export PERFECTSCALE_CLIENT_ID PERFECTSCALE_CLIENT_SECRET
+  claude
+}
+```
+
+An entry added without `--scope user` while you were in this folder overrides both. To remove it, run `claude mcp remove perfectscale --scope local`.
 
 ## Tools
+
+You do not need to learn these. The assistant picks a tool from your question.
 
 <!-- tool-table:start -->
 | Tool | What it answers | Arguments (`?` optional) |
@@ -135,41 +194,71 @@ All HTTP callers share one PerfectScale token, one rate budget and one cache. Th
 | `ps_get_alert_rule` | Full configuration of one alert rule: targets, period, threshold and notification channels. | `rule_id` |
 <!-- tool-table:end -->
 
-Four conventions hold for every tool:
+### How the tools behave
 
-- `cluster` takes a cluster name or UID. The server resolves both from the cached cluster list, trying the UID first and the name second. A reference the list does not know is refused, and the refusal names the clusters the list does know. One argument is the exception. `only` of `ps_realized_savings_breakdown` with `group_by: cluster` sends such a reference as a UID and names it under `unresolved_clusters`, because only that table still reports deleted clusters.
-- Every list tool takes `limit` and `cursor`. A result that has more rows carries `next_cursor`. Pass it as `cursor` and keep every other argument unchanged. A cursor from `ps_realized_savings_breakdown` called without dates stops working when its default date range moves at midnight UTC.
-- Every result is one compact JSON document. It ends with `meta.as_of` (when the data was fetched) and `meta.api_budget` (requests left this minute, and seconds until the window resets).
-- A result that would exceed `PS4K_MCP_MAX_RESULT_CHARS` is cut. A list returns fewer rows and a `next_cursor`. A single record drops its largest keys, names them under `omitted`, and always keeps the keys that identify it.
+- **Clusters:** `cluster` takes a name or a UID. An unknown one is refused, and the message lists the known clusters.
+- **Long lists:** a list with more rows returns `next_cursor`. Pass it back as `cursor` and keep every other argument the same.
+- **Fresh or cached:** each result says when its data was fetched (`meta.as_of`) and how many requests are left (`meta.api_budget`).
+- **Large results:** a result over the size limit is cut. A list returns fewer rows and a `next_cursor`. A single record drops its largest parts and names them under `omitted`.
+- **Money** is in US dollars.
+
+Two details apply only to `ps_realized_savings_breakdown`:
+
+- It can report deleted clusters. With `group_by: cluster`, `only` therefore accepts a cluster that is not in the list, treats it as a UID, and names it under `unresolved_clusters`.
+- If you give no dates, a `cursor` stops working at midnight UTC, when the default date range moves.
 
 ### Rate limit and cache
 
-PerfectScale allows 10 requests per minute for the whole token. The server caches every response for `PS4K_MCP_CACHE_TTL_SECONDS`, and identical calls made at the same time share one request. Listing, summarizing and opening workloads of one cluster costs one workloads request. When the budget is spent, a call waits for the next window if it opens within `PS4K_MCP_MAX_WAIT_SECONDS`. Otherwise the call fails at once without sending that request, and says how many seconds to wait. One tool call waits at most that long in total, however many requests it makes. After PerfectScale answers `429`, the server sends nothing until the time that answer names, or for 60 seconds when it names none.
+PerfectScale documents a default limit of 10 requests per minute for each token. The server starts from that number and follows the limit that PerfectScale reports.
 
-### Deleting a cluster
+- **Fewer requests:** the server reuses each response for up to 5 minutes. Listing, summarizing and opening the workloads of one cluster costs one workloads request.
+- **When the requests run out:** a call waits up to 30 seconds for more. If the wait would be longer, it fails at once and says how long to wait.
+- **After an HTTP 429:** the server sends nothing until the time PerfectScale gives, or for 60 seconds if it gives none.
+- **Time limit:** a call ends after 50 seconds at most, because many MCP clients give up after 60.
 
-`ps_delete_cluster` removes a cluster from PerfectScale. It does not touch the Kubernetes cluster. The tool exists only when `PS4K_MCP_ALLOW_DELETE=true`, and it needs a token with a role above Read Only. The call must repeat the cluster's exact name in `confirm_name`.
+You can change the cache time, the wait and the time limit in the [configuration](#configuration).
 
-## Adding an endpoint
+## Configuration
 
-Each file in `src/domains/` owns one part of the API: its endpoints, its arguments and its tools. A domain may keep its wire schemas or its pure functions in helper files next to it, such as `workloads.wire.ts` and `workloads.reduce.ts`. `src/domains/shared.ts` holds what several domains use: the cluster arguments, the `order` argument, the period words and their ISO 8601 durations, the indicator schema, and the `type/name` workload label. To expose a new PerfectScale operation, a change touches these places:
+Set these as environment variables, in the same place as the token:
 
-1. `spec/operations.json` must list the operation. Run `npm run spec:refresh` if it is new in the published docs. The fake API in the tests rejects any request whose path, query parameter or body key the spec does not declare.
-2. The domain file's `endpoints` object declares the endpoint. Use `read` for a single response, `paged` for a paged list with its dialect (`SNAKE_BODY`, `CAMEL_QUERY` or `CAMEL_BODY`), or `write` for a change. The compiler checks the path parameters against the path string. Parse with `dataOf`, `bodyOf` or `pageOf` and a lenient schema. If a status means something on this endpoint that it does not mean on every endpoint, as a 202 does on the unevictable pods, declare it in `statuses`. A document passed through to the model as received is a `z.looseObject` of the fields the server needs, intersected with `jsonDocument`.
-3. The domain file declares a tool with `readTool` or `listTool`, as a `const` that it does not export, and lists it in the `tools` array at the end of the file. A tool left out of that array is not registered. A list tool gets `limit` and `cursor` from `listTool`. A list tool with an argument whose default depends on the clock declares `clockDefaults`. Its `resolve` fills the default in, and its `cursorNote` is the sentence that the refusal of a stale cursor adds for a call that relied on the default. A default filled in by `resolve` must be coarse, a date and not an instant, because the cursor fingerprint covers it and a cursor stops working when the default changes. Take the arguments from `shared.ts` where one fits. Resolve a cluster with `resolveCluster`, or several with `resolveClusters`. Call `ps.read` or `ps.readPage`, and build the result with `record` or `rows`. Page a list the API does not page with `unpaged`. Pass `record` the `identity` keys, which the size budget never drops. A read tool cannot call a write endpoint. A write needs `destructiveTool`, which is registered only when the operator allows it and must state whether a repeat of the call is `idempotent`.
-4. An operation the server leaves out goes in the domain's `notExposed`, with the reason.
-5. A new domain file needs one line in `src/domains/index.ts`.
-6. A test calls the tool through the harness in `test/harness.ts`, with data seeded in the fake.
-7. Run `npm run docs` to regenerate the tables in this README.
+- **Claude Code:** run `claude mcp remove perfectscale --scope user`. Then repeat [step 3](#3-add-it-to-claude-code) with one more line for each setting, directly above the line that starts with `-- node`. For example: `--env PS4K_MCP_CACHE_TTL_SECONDS=60 \`
+- **Other clients:** add the setting to `env` in the configuration file, and restart the client.
 
-`npm test` then checks the rest. The coverage test requires every operation in `spec/operations.json` to be an endpoint, the auth call, or an entry in a `notExposed` list with a reason. The structure test requires every file in `src/domains/` to be the index, the shared rules, a registered domain, or a helper next to its domain. The type check refuses a tool that is declared and left out of the `tools` array, because nothing reads the declaration.
+Only the first two variables in the table are required. "Mode" says whether a variable applies to a local server (`stdio`), a [hosted one](docs/hosting.md) (`http`), or both.
 
-## Development
+<!-- config-table:start -->
+| Variable | Mode | Default | Meaning |
+| --- | --- | --- | --- |
+| `PERFECTSCALE_CLIENT_ID` | both | required | API token ID. |
+| `PERFECTSCALE_CLIENT_SECRET` | both | required | API token secret. Never logged or returned. |
+| `PERFECTSCALE_BASE_URL` | both | `https://api.app.perfectscale.io/public/v1` | Set for a self-hosted edition. Must be `https`, or `http` to a loopback host only, with no query string, fragment or user name and password. The server follows no redirect from it. |
+| `PS4K_MCP_ALLOW_DELETE` | both | `false` | `true` registers `ps_delete_cluster`. The token then needs a role above Read Only. |
+| `PS4K_MCP_CACHE_TTL_SECONDS` | both | `300` | How long a fetched result is reused. |
+| `PS4K_MCP_MAX_WAIT_SECONDS` | both | `30` | Longest one tool call waits for the rate limit, in total. A call that would wait longer fails with the reset time. |
+| `PS4K_MCP_CALL_TIMEOUT_SECONDS` | both | `50` | Longest one tool call runs, in total: rate limit waits, requests and retries together. A call that reaches it fails and says so. Keep it below the tool timeout of your MCP client, which is often 60 seconds. |
+| `PS4K_MCP_MAX_RESULT_CHARS` | both | `24000` | Size budget of one tool result. |
+| `PS4K_MCP_HTTP_HOST` | http | `127.0.0.1` | Bind address in `http` mode. |
+| `PS4K_MCP_HTTP_PORT` | http | `3000` | Port in `http` mode. |
+| `PORT` | http | none | Port in `http` mode when `PS4K_MCP_HTTP_PORT` is unset. Cloud Run sets it. |
+| `PS4K_MCP_HTTP_TOKEN` | http | none | Bearer token MCP clients must send. At least 16 visible ASCII characters, with no space and no comma. Required on a non-loopback host unless `PS4K_MCP_HTTP_BEHIND_PROXY=true`. |
+| `PS4K_MCP_HTTP_BEHIND_PROXY` | http | `false` | `true` lets a non-loopback host start without a token, for platforms whose proxy authenticates callers and owns the `Authorization` header (for example Cloud Run with IAM). It cannot be combined with `PS4K_MCP_HTTP_TOKEN`. |
+<!-- config-table:end -->
 
-```sh
-npm ci
-npm test        # type-check, build, and run every test against a fake PerfectScale API
-npm run docs    # regenerate the README tables
-```
+## Deleting a cluster
 
-The tests never call the real PerfectScale API.
+`ps_delete_cluster` removes a cluster from PerfectScale. It does not touch the Kubernetes cluster itself. The tool does not exist unless you set `PS4K_MCP_ALLOW_DELETE=true`, and it needs a token with a role above Read Only.
+
+> [!WARNING]
+> The call must repeat the cluster's exact name. That catches a wrong UID, but it does not stop a misled model, because the model can look the name up. Text in labels or notes can tell a model to delete a cluster.
+
+To stay safe:
+
+- Leave the tool off unless you need it, and turn it off again afterwards.
+- Use a client that asks before it runs a tool marked as destructive. This tool carries that mark (`destructiveHint: true`).
+
+Every delete is logged before it runs and again with its outcome. If a delete is cut off by the time limit, the message says that it may still have happened. Check with `ps_list_clusters` before you try again.
+
+## License
+
+No license is granted. `package.json` marks this project `UNLICENSED`, so ask the owner before you use, copy or share the code.
