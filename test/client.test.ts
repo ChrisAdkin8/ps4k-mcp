@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import * as z from 'zod/v4';
 
 import { type Policy, Secret } from '../src/config.js';
@@ -10,6 +10,11 @@ import { FIRST } from '../src/paging.js';
 import { PerfectScale } from '../src/perfectscale/client.js';
 import { CAMEL_QUERY, dataOf, noBody, paged, pageOf, read, shape, SNAKE_BODY, write } from '../src/perfectscale/endpoint.js';
 import { createTestClock, FakePerfectScale, type FakeRateHeaders, serveFake } from './fake-perfectscale.js';
+
+// The timers behind a call's deadline do not keep the process alive. In production an open socket does.
+// The fakes here open none, so on Node 22 the process would end before a deadline is reached.
+const keepAlive = setInterval(() => undefined, 1_000);
+after(() => clearInterval(keepAlive));
 
 const SECRET = 'client-secret-for-client-tests';
 const POLICY: Policy = { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, callTimeoutMs: 600_000, cacheEntries: 32 };
