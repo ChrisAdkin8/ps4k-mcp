@@ -62,7 +62,10 @@ test('ps_list_alerts maps model filter names to wire names, resolves clusters an
         rule_id: RULE_ID,
     });
     const second = await h.call('ps_list_alerts', { ...args, cursor: first.json?.next_cursor });
-    assert.deepEqual((second.json?.alerts as { id: string }[]).map((row) => row.id), ['00000000-0000-4000-8000-000000000003']);
+    assert.deepEqual(
+        (second.json?.alerts as { id: string }[]).map((row) => row.id),
+        ['00000000-0000-4000-8000-000000000003'],
+    );
 
     const body = {
         excluded_filters: { namespace: ['kube-system'], status: ['resolved'] },
@@ -70,7 +73,10 @@ test('ps_list_alerts maps model filter names to wire names, resolves clusters an
         page_size: 2,
         sort: { by: 'last_seen', direction: 'desc' },
     };
-    assert.deepEqual(h.fake.sent('POST /alerts').map((request) => request.body), [body, { ...body, page_token: 'off-2' }]);
+    assert.deepEqual(
+        h.fake.sent('POST /alerts').map((request) => request.body),
+        [body, { ...body, page_token: 'off-2' }],
+    );
     await h.close();
 });
 
@@ -85,9 +91,20 @@ test('a budget alert row carries the budget name, level, threshold and current v
         container_id: '',
         namespace: '',
         acknowledge: null,
-        metadata: { name: 'Prod monthly budget', level: 'cluster', threshold: 1000, current_value: 1250.5, period: { granularity: 'month' }, targets: [{ cluster_uid: PROD }] },
+        metadata: {
+            name: 'Prod monthly budget',
+            level: 'cluster',
+            threshold: 1000,
+            current_value: 1250.5,
+            period: { granularity: 'month' },
+            targets: [{ cluster_uid: PROD }],
+        },
     };
-    const unknownShape = { ...budget, id: '00000000-0000-4000-8000-000000000009', metadata: { name: 7, threshold: { amount: 500, percentage: null }, current_value: '80%' } };
+    const unknownShape = {
+        ...budget,
+        id: '00000000-0000-4000-8000-000000000009',
+        metadata: { name: 7, threshold: { amount: 500, percentage: null }, current_value: '80%' },
+    };
     h.fake.seed('POST /alerts', [budget, alert(2), unknownShape]);
     const result = await h.call('ps_list_alerts', { sort_by: 'current_value' });
     assert.deepEqual(result.json?.alerts, [
@@ -137,11 +154,16 @@ test('alert filters refuse a cluster the live list does not name, in filters, in
     h.fake.seedClusters(CLUSTERS);
     h.fake.seed('POST /alerts', [alert(1)]);
     h.fake.respond('POST /alerts/facets', { data: { namespace: ['payments'] } });
-    const unknown = (ref: string) => `Not found: PerfectScale has no cluster with name or UID "${ref}". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}).`;
+    const unknown = (ref: string) =>
+        `Not found: PerfectScale has no cluster with name or UID "${ref}". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}).`;
     const refused: readonly (readonly [tool: string, args: Record<string, unknown>, ref: string])[] = [
         ['ps_list_alerts', { filters: { cluster: ['prod-us-east1', 'dev'] } }, 'prod-us-east1'],
         ['ps_list_alerts', { exclude: { cluster: [PROD, 'retired-uid'] } }, 'retired-uid'],
-        ['ps_list_alert_filter_values', { field: 'namespace', filters: { cluster: ['6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3'] } }, '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3'],
+        [
+            'ps_list_alert_filter_values',
+            { field: 'namespace', filters: { cluster: ['6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3'] } },
+            '6f1c2d9e-3a41-4b7f-9c0e-2d4b8a71e5f3',
+        ],
     ];
     for (const [tool, args, ref] of refused) {
         const result = await h.call(tool, args);
@@ -153,7 +175,11 @@ test('alert filters refuse a cluster the live list does not name, in filters, in
     assert.equal(excluded.json?.total, 1);
     const values = await h.call('ps_list_alert_filter_values', { field: 'namespace', filters: { cluster: ['dev'] } });
     assert.deepEqual(values.json?.values, [{ value: 'payments' }]);
-    assert.deepEqual(h.fake.sent('POST /alerts')[0]?.body, { page_size: 25, sort: { by: 'created_at', direction: 'desc' }, excluded_filters: { cluster_uid: [DEV] } });
+    assert.deepEqual(h.fake.sent('POST /alerts')[0]?.body, {
+        page_size: 25,
+        sort: { by: 'created_at', direction: 'desc' },
+        excluded_filters: { cluster_uid: [DEV] },
+    });
     assert.deepEqual(h.fake.sent('POST /alerts/facets')[0]?.body, { selected: { cluster_uid: [DEV] } });
     await h.close();
 });
@@ -193,7 +219,15 @@ test('ps_list_alert_filter_values reads one facet with a search on its wire fiel
 test('alert rules list compactly and one rule reads in full', async () => {
     const h = await connect();
     h.fake.seed('GET /alerts/rules', [
-        { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', granularity: 'day', created_at: '2026-01-01T00:00:00Z', created_by: 'ops@example.com' },
+        {
+            id: RULE_ID,
+            name: 'Prod OOM',
+            level: 'cluster',
+            scope: 'resilience',
+            granularity: 'day',
+            created_at: '2026-01-01T00:00:00Z',
+            created_by: 'ops@example.com',
+        },
     ]);
     const rule = {
         id: RULE_ID,
@@ -209,7 +243,15 @@ test('alert rules list compactly and one rule reads in full', async () => {
     h.fake.respond('GET /alerts/rules/{id}', { data: rule });
     const list = await h.call('ps_list_alert_rules');
     assert.deepEqual(list.json?.rules, [
-        { id: RULE_ID, name: 'Prod OOM', level: 'cluster', scope: 'resilience', granularity: 'day', created_by: 'ops@example.com', created_at: '2026-01-01T00:00:00Z' },
+        {
+            id: RULE_ID,
+            name: 'Prod OOM',
+            level: 'cluster',
+            scope: 'resilience',
+            granularity: 'day',
+            created_by: 'ops@example.com',
+            created_at: '2026-01-01T00:00:00Z',
+        },
     ]);
     const one = await h.call('ps_get_alert_rule', { rule_id: RULE_ID });
     assert.deepEqual(one.json?.rule, rule);
@@ -218,7 +260,7 @@ test('alert rules list compactly and one rule reads in full', async () => {
 });
 
 test('an alert rule over the size budget drops its largest keys, names them, and keeps its id and name', async () => {
-    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 2000, requestTimeoutMs: 60_000, cacheEntries: 32 } });
+    const h = await connect({ policy: { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 2000, callTimeoutMs: 600_000, cacheEntries: 32 } });
     const rule = {
         id: RULE_ID,
         name: 'Prod budget',

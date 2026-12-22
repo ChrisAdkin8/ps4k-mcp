@@ -60,9 +60,10 @@ interface SpecOperation {
     readonly body: BodyKeys | null;
 }
 
-export const SPEC: { readonly baseUrl: string; readonly operations: readonly SpecOperation[] } = JSON.parse(
-    readFileSync(new URL('../spec/operations.json', import.meta.url), 'utf8'),
-);
+export const SPEC = JSON.parse(readFileSync(new URL('../spec/operations.json', import.meta.url), 'utf8')) as {
+    readonly baseUrl: string;
+    readonly operations: readonly SpecOperation[];
+};
 
 const BASE_PATH = '/public/v1';
 const WINDOW_MS = 60_000;
@@ -73,7 +74,7 @@ function matchOperation(method: string, path: string): SpecOperation | null {
         SPEC.operations.find((operation) => {
             if (operation.method !== method) return false;
             const template = operation.path.split('/');
-            return template.length === segments.length && template.every((part, i) => /^\{.+\}$/.test(part) ? segments[i] !== '' : part === segments[i]);
+            return template.length === segments.length && template.every((part, i) => (/^\{.+\}$/.test(part) ? segments[i] !== '' : part === segments[i]));
         }) ?? null
     );
 }
@@ -217,7 +218,7 @@ export class FakePerfectScale {
             }
             const token = `at-${randomBytes(12).toString('hex')}`;
             this.#tokens.set(token, now + this.#tokenTtlSeconds * 1000);
-            return this.#json(200, { access_token: token, expires_in: this.#tokenTtlSeconds });
+            return this.#json(200, { data: { access_token: token, expires_in: this.#tokenTtlSeconds } });
         }
 
         const bearer = authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : null;
@@ -344,7 +345,7 @@ export class FakePerfectScale {
 
         const dialect = dialectOf(operation);
         if (dialect === null) return this.#json(200, { data: collection.rows, meta: collection.meta });
-        const carrier = (dialect.carrier === 'query' ? query : ((body ?? {}) as Record<string, unknown>)) as Record<string, unknown>;
+        const carrier: Record<string, unknown> = dialect.carrier === 'query' ? query : ((body ?? {}) as Record<string, unknown>);
         const size = Number(carrier[dialect.size] ?? 50) || 50;
         const tokenText = carrier[dialect.token];
         const offset = typeof tokenText === 'string' ? Number(tokenText.replace(/^off-/, '')) : 0;
@@ -391,7 +392,7 @@ export class FakePerfectScale {
         if (!this.#echoCredentials || body === null || typeof body !== 'object') return this.#json(status, body, headers);
         const echo = `received client_secret=${this.#credentials.clientSecret} authorization=${authorization ?? 'none'}`;
         const fields = body as Record<string, unknown>;
-        return this.#json(status, { ...fields, message: `${String(fields.message ?? '')} ${echo}`, detail: echo }, headers);
+        return this.#json(status, { ...fields, message: `${typeof fields.message === 'string' ? fields.message : ''} ${echo}`, detail: echo }, headers);
     }
 }
 
@@ -424,9 +425,7 @@ export async function serveFake(fake: FakePerfectScale): Promise<{ readonly base
         request.on('data', (chunk: Buffer) => chunks.push(chunk));
         request.on('end', () => {
             const body = chunks.length === 0 ? undefined : Buffer.concat(chunks).toString('utf8');
-            const headers = Object.fromEntries(
-                Object.entries(request.headers).flatMap(([name, value]) => (typeof value === 'string' ? [[name, value]] : [])),
-            );
+            const headers = Object.fromEntries(Object.entries(request.headers).flatMap(([name, value]) => (typeof value === 'string' ? [[name, value]] : [])));
             void fake
                 .fetch(`http://${request.headers.host}${request.url}`, { method: request.method ?? 'GET', headers, ...(body === undefined ? {} : { body }) })
                 .then(async (answer) => {

@@ -134,7 +134,10 @@ test('the breakdown per cluster pages the camelCase body dialect and maps sort a
         memory_gb_hours_saved: { saved: 40, pct: 6 },
     });
     const second = await h.call('ps_realized_savings_breakdown', { ...args, cursor: first.json?.next_cursor });
-    assert.deepEqual((second.json?.rows as { name: string }[]).map((r) => r.name), ['cluster-3']);
+    assert.deepEqual(
+        (second.json?.rows as { name: string }[]).map((r) => r.name),
+        ['cluster-3'],
+    );
     const body = {
         endDate: '2026-12-22',
         filter: { clusterIds: [DEV, PROD], pricingSource: ['doit'] },
@@ -143,7 +146,10 @@ test('the breakdown per cluster pages the camelCase body dialect and maps sort a
         sortOrder: 'asc',
         startDate: '2026-11-22',
     };
-    assert.deepEqual(h.fake.sent('POST /realized-savings/clusters').map((request) => request.body), [body, { ...body, pageToken: 'off-2' }]);
+    assert.deepEqual(
+        h.fake.sent('POST /realized-savings/clusters').map((request) => request.body),
+        [body, { ...body, pageToken: 'off-2' }],
+    );
     await h.close();
 });
 
@@ -212,7 +218,14 @@ test('the breakdown per workload needs cluster and namespace, and names map to t
     assert.equal(misplaced.text, 'workload_type applies only with group_by workload. Drop it, or change group_by.');
     assert.equal(h.fake.requests.length, 0);
 
-    await h.call('ps_realized_savings_breakdown', { group_by: 'workload', cluster: PROD, namespace: 'payments', only: ['api'], workload_type: ['deployment'], sort_by: 'name' });
+    await h.call('ps_realized_savings_breakdown', {
+        group_by: 'workload',
+        cluster: PROD,
+        namespace: 'payments',
+        only: ['api'],
+        workload_type: ['deployment'],
+        sort_by: 'name',
+    });
     assert.deepEqual(h.fake.sent('POST /realized-savings/workloads')[0]?.body, {
         clusterUid: PROD,
         endDate: '2026-12-22',
@@ -239,7 +252,10 @@ test('an argument that has no effect at the group_by level is refused before any
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
     const cases: [Record<string, unknown>, string][] = [
-        [{ group_by: 'cluster', cluster: 'dev' }, 'cluster applies only with group_by namespace or workload. Drop it, or change group_by. To keep certain clusters, list them in only.'],
+        [
+            { group_by: 'cluster', cluster: 'dev' },
+            'cluster applies only with group_by namespace or workload. Drop it, or change group_by. To keep certain clusters, list them in only.',
+        ],
         [{ group_by: 'cluster', namespace: 'payments' }, 'namespace applies only with group_by workload. Drop it, or change group_by.'],
         [
             { group_by: 'namespace', cluster: PROD, namespace: 'payments' },
@@ -247,7 +263,10 @@ test('an argument that has no effect at the group_by level is refused before any
         ],
         [{ group_by: 'namespace', cluster: PROD, pricing_source: ['doit'] }, 'pricing_source applies only with group_by cluster. Drop it, or change group_by.'],
         [{ group_by: 'namespace', cluster: PROD, workload_type: ['job'] }, 'workload_type applies only with group_by workload. Drop it, or change group_by.'],
-        [{ group_by: 'workload', cluster: PROD, namespace: 'payments', pricing_source: ['doit'] }, 'pricing_source applies only with group_by cluster. Drop it, or change group_by.'],
+        [
+            { group_by: 'workload', cluster: PROD, namespace: 'payments', pricing_source: ['doit'] },
+            'pricing_source applies only with group_by cluster. Drop it, or change group_by.',
+        ],
         [{ group_by: 'namespace' }, 'group_by namespace needs cluster.'],
         [{ group_by: 'workload', namespace: 'payments' }, 'group_by workload needs cluster and namespace.'],
     ];
@@ -296,7 +315,8 @@ test('the clusters table takes a deleted cluster as a filter, and every other sa
         ],
     );
 
-    const unknown = (ref: string) => `Not found: PerfectScale has no cluster with name or UID "${ref}". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}).`;
+    const unknown = (ref: string) =>
+        `Not found: PerfectScale has no cluster with name or UID "${ref}". Known clusters: prod-us-east-1 (${PROD}), dev (${DEV}).`;
     const refused: readonly (readonly [tool: string, args: Record<string, unknown>, ref: string])[] = [
         ['ps_realized_savings_breakdown', { group_by: 'namespace', cluster: gone }, gone],
         ['ps_realized_savings_breakdown', { group_by: 'workload', cluster: 'prod-us-east1', namespace: 'payments' }, 'prod-us-east1'],
@@ -334,7 +354,8 @@ test('the breakdown tool tells the model where a deleted cluster appears and wha
 test('money in a currency other than USD is refused, and money without a currency is read', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
-    const refused = (operation: string) => `PerfectScale answered ${operation} in a shape this server does not understand (at $..currency). The server needs an update. Do not retry.`;
+    const refused = (operation: string) =>
+        `PerfectScale answered ${operation} in a shape this server does not understand (at $..currency). The server needs an update. Do not retry.`;
 
     h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, totalCost: { amount: '1200.50', currency: 'EUR' } } });
     const required = await h.call('ps_realized_savings_summary', { start_date: '2026-09-01', end_date: '2026-10-01' });
@@ -351,7 +372,9 @@ test('money in a currency other than USD is refused, and money without a currenc
     assert.equal(nested.isError, true, nested.text);
     assert.equal(nested.text, refused('GET /clusters/{clusterUid}/node-groups'));
 
-    h.fake.respond('POST /realized-savings/summary', { data: { ...SUMMARY, totalCost: { amount: '1200.50' }, automatedCost: { amount: 800, currency: null } } });
+    h.fake.respond('POST /realized-savings/summary', {
+        data: { ...SUMMARY, totalCost: { amount: '1200.50' }, automatedCost: { amount: 800, currency: null } },
+    });
     const bare = await h.call('ps_realized_savings_summary', { start_date: '2026-11-01', end_date: '2026-12-01' });
     assert.deepEqual([bare.json?.total_cost, bare.json?.automated_cost], [1200.5, 800]);
     await h.close();
@@ -394,5 +417,8 @@ test('resolveRange and scopeOf are pure rules', () => {
     assert.deepEqual(resolveRange({}, Date.parse('2026-03-01T23:59:00Z')), { startDate: '2026-01-31', endDate: '2026-03-02' });
     assert.deepEqual(resolveRange({ start_date: '2026-01-01', end_date: '2026-02-01' }, 0), { startDate: '2026-01-01', endDate: '2026-02-01' });
     assert.deepEqual(scopeOf({ clusterUid: 'c', namespace: 'n' }), { level: 'namespace', clusterUid: 'c', namespace: 'n' });
-    assert.throws(() => scopeOf({ workload_id: 'w' }), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
+    assert.throws(
+        () => scopeOf({ workload_id: 'w' }),
+        (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage',
+    );
 });

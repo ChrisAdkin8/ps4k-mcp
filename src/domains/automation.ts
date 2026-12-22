@@ -21,9 +21,7 @@ const entrySchema = z.looseObject({
     workload_type: z.string().catch(''),
     executed: z.string().catch(''),
     state: z.string().catch(''),
-    container: z
-        .looseObject({ name: z.string().catch(''), cpu: numbers, memory: numbers })
-        .catch({ name: '', cpu: {}, memory: {} }),
+    container: z.looseObject({ name: z.string().catch(''), cpu: numbers, memory: numbers }).catch({ name: '', cpu: {}, memory: {} }),
     /** The audit log fragments name an indicator's severity `severity`. */
     workload_indicators: z.array(indicatorSchema('severity')).catch([]),
 });

@@ -14,6 +14,9 @@ import { createHttpHandler, listen } from './http.js';
 import { createLogger, createRedactor } from './log.js';
 import type { Clock } from './perfectscale/client.js';
 
+/** How long a stop signal waits for open calls to finish. Docker waits 10 s before it kills. */
+const SHUTDOWN_GRACE_MS = 5_000;
+
 const systemClock: Clock = {
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -52,7 +55,7 @@ async function main(): Promise<void> {
             const { exposure } = config.transport;
             const token = bearerTokenOf(exposure);
             if (token !== null) redactor.add(token);
-            const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { log }), log);
+            const listening = await listen(exposure, createHttpHandler(exposure, app.factory, { log, ready: app.ready }), log);
             close = () => listening.close();
             log('info', 'serving_http', { port: listening.port, tools: app.tools.length });
             break;
@@ -61,6 +64,11 @@ async function main(): Promise<void> {
 
     const shutdown = (signal: string): void => {
         log('info', 'shutdown', { signal });
+        // A request to PerfectScale still open can hold `close` until the call deadline, so the process stops regardless after a grace period.
+        setTimeout(() => {
+            log('warn', 'shutdown_forced', { after_ms: SHUTDOWN_GRACE_MS });
+            process.exit(1);
+        }, SHUTDOWN_GRACE_MS).unref();
         void close().finally(() => process.exit(0));
     };
     process.once('SIGINT', () => shutdown('SIGINT'));

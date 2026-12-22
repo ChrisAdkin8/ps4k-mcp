@@ -169,7 +169,15 @@ function filterSetArg() {
     const fields = Object.fromEntries(
         FILTER_FIELDS.map((field) => {
             const values = VALUE_ENUMS[field];
-            return [field, field === 'cluster' ? clustersArg(50) : z.array(values === undefined ? z.string() : z.enum(values)).max(50).optional()];
+            return [
+                field,
+                field === 'cluster'
+                    ? clustersArg(50)
+                    : z
+                          .array(values === undefined ? z.string() : z.enum(values))
+                          .max(50)
+                          .optional(),
+            ];
         }),
     ) as Record<FilterField, z.ZodOptional<z.ZodArray<z.ZodString>>>;
     return z.object({ ...fields, acknowledged: z.boolean().optional() });
@@ -186,7 +194,7 @@ function toWireFilters(filters: Readonly<Record<string, unknown>> | undefined): 
         if (Array.isArray(values) && values.length > 0) wire[WIRE_FIELD[field]] = values;
     }
     if (typeof filters.acknowledged === 'boolean') wire.acknowledged = filters.acknowledged;
-    return Object.keys(wire).length === 0 ? undefined : (wire as WireFilterSet);
+    return Object.keys(wire).length === 0 ? undefined : wire;
 }
 
 /** Replace cluster names in a filter set by UIDs. One cluster-list read at most. */
@@ -265,8 +273,7 @@ const alertSummary = readTool({
 const listFilterValues = listTool({
     name: 'ps_list_alert_filter_values',
     title: 'List alert filter values',
-    description:
-        'Distinct values present in alerts for one filter field, for example which namespaces or indicators currently have alerts.',
+    description: 'Distinct values present in alerts for one filter field, for example which namespaces or indicators currently have alerts.',
     filters: z.object({
         field: z.enum(FILTER_FIELDS).describe('The filter field to list values for.'),
         search: z.string().max(200).optional().describe('Keep values containing this text.'),
@@ -281,7 +288,9 @@ const listFilterValues = listTool({
                 search: args.search === undefined ? undefined : { [wireField]: args.search },
             },
         });
-        const values = (fetched.value[wireField] ?? []).filter((value): value is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof value));
+        const values = (fetched.value[wireField] ?? []).filter((value): value is string | number | boolean =>
+            ['string', 'number', 'boolean'].includes(typeof value),
+        );
         return rows({
             head: { field: args.field },
             key: 'values',

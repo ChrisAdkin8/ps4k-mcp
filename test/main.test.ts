@@ -48,7 +48,12 @@ test('stdio: dist/main.js serves tools against the fake and stdout carries only 
     });
     try {
         const send = (message: unknown) => child.stdin.write(`${JSON.stringify(message)}\n`);
-        send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } } });
+        send({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } },
+        });
         const init = await until(() => messages(stdout).find((message) => message.id === 1), 'initialize');
         assert.equal((init.result?.serverInfo as { name: string }).name, 'perfectscale');
         send({ jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -60,7 +65,10 @@ test('stdio: dist/main.js serves tools against the fake and stdout carries only 
         assert.equal((list.result?.tools as unknown[]).length, 18);
         const call = await until(() => messages(stdout).find((message) => message.id === 3), 'tools/call');
         const [block] = call.result?.content as { type: string; text: string }[];
-        assert.deepEqual((JSON.parse(block?.text ?? '{}') as { clusters: { name: string }[] }).clusters.map((row) => row.name), ['dev']);
+        assert.deepEqual(
+            (JSON.parse(block?.text ?? '{}') as { clusters: { name: string }[] }).clusters.map((row) => row.name),
+            ['dev'],
+        );
         const failed = await until(() => messages(stdout).find((message) => message.id === 4), 'failing tools/call');
         assert.equal(failed.result?.isError, true);
 
@@ -112,6 +120,7 @@ test('http: dist/main.js http answers /healthz and stops on SIGTERM', async () =
         await until(() => (stderr.join('').includes('"serving_http"') ? true : undefined), 'serving_http');
         const health = await fetch(`http://127.0.0.1:${port}/healthz`);
         assert.equal(health.status, 200);
+        assert.equal((await fetch(`http://127.0.0.1:${port}/readyz`)).status, 200);
         const denied = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', body: '{}' });
         assert.equal(denied.status, 401);
     } finally {

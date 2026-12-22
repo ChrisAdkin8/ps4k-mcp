@@ -15,7 +15,7 @@ test('stdio needs only the two credentials and applies every default', () => {
     assert.equal(config.upstream.clientId, 'id-1');
     assert.equal(config.upstream.clientSecret.reveal(), 'secret-1');
     assert.equal(config.allowDestructive, false);
-    assert.deepEqual(config.policy, { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, requestTimeoutMs: 60_000, cacheEntries: 32 });
+    assert.deepEqual(config.policy, { cacheTtlMs: 300_000, maxWaitMs: 30_000, maxResultChars: 24_000, callTimeoutMs: 50_000, cacheEntries: 32 });
     assert.deepEqual(config.transport, { kind: 'stdio' });
 });
 
@@ -80,7 +80,14 @@ function problemsOf(env: Record<string, string>, mode: 'stdio' | 'http' = 'http'
 
 test('an HTTP token must be at least 16 visible ASCII characters with no space and no comma, on any host', () => {
     const problem = 'PS4K_MCP_HTTP_TOKEN must be at least 16 visible ASCII characters, with no space and no comma.';
-    const refused = ['x', 'fifteen-chars-0', 'my secret token of enough length', 'aaaaaaaaaaaaaaaa,bbbbbbbb', 'tökén-of-sufficient-length', 'tab\tinside-a-long-token'];
+    const refused = [
+        'x',
+        'fifteen-chars-0',
+        'my secret token of enough length',
+        'aaaaaaaaaaaaaaaa,bbbbbbbb',
+        'tökén-of-sufficient-length',
+        'tab\tinside-a-long-token',
+    ];
     for (const token of refused) {
         assert.deepEqual(problemsOf({ PS4K_MCP_HTTP_HOST: '0.0.0.0', PS4K_MCP_HTTP_TOKEN: token }), [problem], JSON.stringify(token));
         assert.deepEqual(problemsOf({ PS4K_MCP_HTTP_TOKEN: token }), [problem], `on loopback: ${JSON.stringify(token)}`);

@@ -5,6 +5,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 
+import type * as z from 'zod/v4';
+
 import { ENV } from '../src/config.js';
 import { allTools } from '../src/domains/index.js';
 
@@ -32,7 +34,9 @@ function firstSentence(text: string): string {
 export function toolTable(): string {
     const lines = ['| Tool | What it answers | Arguments (`?` optional) |', '| --- | --- | --- |'];
     for (const tool of allTools) {
-        const args = Object.entries(tool.input.shape).map(([name, schema]) => `\`${name}${schema.safeParse(undefined).success ? '?' : ''}\``);
+        const args = Object.entries(tool.input.shape as Record<string, z.ZodType>).map(
+            ([name, schema]) => `\`${name}${schema.safeParse(undefined).success ? '?' : ''}\``,
+        );
         const name = tool.access === 'destructive' ? `\`${tool.name}\` (only with \`PS4K_MCP_ALLOW_DELETE=true\`)` : `\`${tool.name}\``;
         lines.push(`| ${name} | ${cell(firstSentence(tool.description))} | ${args.length === 0 ? 'none' : args.join(', ')} |`);
     }

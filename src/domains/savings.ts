@@ -89,7 +89,9 @@ export const endpoints = {
         method: 'POST',
         path: '/realized-savings/workloads',
         dialect: CAMEL_BODY,
-        body: shape<Range & Sort<Metric | 'name'> & { clusterUid: string; namespace: string; filter?: { name?: readonly string[]; type?: readonly string[] } }>(),
+        body: shape<
+            Range & Sort<Metric | 'name'> & { clusterUid: string; namespace: string; filter?: { name?: readonly string[]; type?: readonly string[] } }
+        >(),
         parse: pageOf(rowSchema),
     }),
 };
@@ -113,7 +115,8 @@ export function scopeOf(args: {
 }): SavingsScope {
     const { clusterUid, namespace, workload_id: workloadId } = args;
     if (clusterUid === undefined) {
-        if (namespace !== undefined || workloadId !== undefined) return fail({ kind: 'usage', message: 'namespace and workload_id need cluster. Add cluster, or drop them for the whole tenant.' });
+        if (namespace !== undefined || workloadId !== undefined)
+            return fail({ kind: 'usage', message: 'namespace and workload_id need cluster. Add cluster, or drop them for the whole tenant.' });
         return { level: 'tenant' };
     }
     if (namespace === undefined) {
@@ -170,8 +173,8 @@ function savingsRow(row: SavingsRow): JsonObject {
 
 const rangeArgs = {
     start_date: z.iso.date().optional().describe('First day, inclusive, YYYY-MM-DD in UTC. Give with end_date, or omit both for the last 30 days.'),
-    end_date: z
-        .iso.date()
+    end_date: z.iso
+        .date()
         .optional()
         .describe(
             'Day after the last day (exclusive). September 2026 is 2026-09-01 to 2026-10-01. At most 13 months back. A start more than 6 months back must be the 1st of a month.',
@@ -300,7 +303,10 @@ const breakdown = listTool({
                 .join(' '),
         ),
         cluster: optionalClusterArg(`Only with group_by ${levelsUsing('cluster')}.`),
-        namespace: z.string().optional().describe(`Only with group_by ${levelsUsing('namespace')}.`),
+        namespace: z
+            .string()
+            .optional()
+            .describe(`Only with group_by ${levelsUsing('namespace')}.`),
         only: z
             .array(z.string())
             .optional()
@@ -344,7 +350,12 @@ const breakdown = listTool({
                         : { clusterIds: only?.map(([ref, cluster]) => cluster?.uid ?? ref), pricingSource: args.pricing_source };
                 const fetched = await ps.readPage(endpoints.clustersTable, { body: { ...range, sortBy: metric ?? 'name', sortOrder, filter } }, page);
                 const unresolved = only?.filter(([, cluster]) => cluster === null).map(([ref]) => ref) ?? [];
-                return rows({ head: { ...head, unresolved_clusters: unresolved.length === 0 ? undefined : unresolved }, key: 'rows', fetched, row: savingsRow });
+                return rows({
+                    head: { ...head, unresolved_clusters: unresolved.length === 0 ? undefined : unresolved },
+                    key: 'rows',
+                    fetched,
+                    row: savingsRow,
+                });
             }
             case 'namespace': {
                 const needed = levelArgs('namespace', args);

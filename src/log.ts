@@ -14,10 +14,11 @@ import type { JsonValue } from './json.js';
  * credential still cannot leak it.
  */
 export interface Redactor {
-    add(secret: Secret): void;
+    readonly add: (secret: Secret) => void;
     /** Forget a secret that was added and can no longer do harm, so the needles do not grow with every access token. */
-    remove(secret: Secret): void;
-    scrub(text: string): string;
+    readonly remove: (secret: Secret) => void;
+    /** A function property, not a method, so it can be passed around on its own. */
+    readonly scrub: (text: string) => string;
 }
 
 /** The value as it is, inside a JSON string (where quotes and backslashes are escaped), and percent-encoded. */

@@ -3,30 +3,47 @@ import { test } from 'node:test';
 
 import { describeFailure, type Failure, failureFromUpstream } from '../src/failure.js';
 
-const CONTEXT = { toolName: 'ps_realized_savings_summary', cacheTtlSeconds: 300, requestsSent: 0 };
+const CONTEXT = { toolName: 'ps_realized_savings_summary', cacheTtlSeconds: 300, callTimeoutSeconds: 50, requestsSent: 0 };
 const AFTER_TWO_REQUESTS = { ...CONTEXT, cacheTtlSeconds: 90, requestsSent: 2 };
 const asIs = (text: string): string => text;
 
 test('an RFC 9457 problem keeps its code and detail', () => {
     assert.deepEqual(
-        failureFromUpstream({
-            effect: 'read',
-            status: 422,
-            retryAfterSeconds: 0,
-            body: { type: 'about:blank', title: 'Unprocessable', status: 422, code: 'partial_month_range', retryable: false, detail: 'Use startDate 2026-04-01.' },
-        }, asIs),
+        failureFromUpstream(
+            {
+                effect: 'read',
+                status: 422,
+                retryAfterSeconds: 0,
+                body: {
+                    type: 'about:blank',
+                    title: 'Unprocessable',
+                    status: 422,
+                    code: 'partial_month_range',
+                    retryable: false,
+                    detail: 'Use startDate 2026-04-01.',
+                },
+            },
+            asIs,
+        ),
         { kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01.', retryable: false },
     );
 });
 
 test('field errors are joined into the detail', () => {
     assert.deepEqual(
-        failureFromUpstream({
-            effect: 'read',
-            status: 400,
-            retryAfterSeconds: 0,
-            body: { message: 'Invalid request', error: { field: 'from', message: 'cannot be in the future' }, errors: [{ field: 'to', message: 'must be UTC' }] },
-        }, asIs),
+        failureFromUpstream(
+            {
+                effect: 'read',
+                status: 400,
+                retryAfterSeconds: 0,
+                body: {
+                    message: 'Invalid request',
+                    error: { field: 'from', message: 'cannot be in the future' },
+                    errors: [{ field: 'to', message: 'must be UTC' }],
+                },
+            },
+            asIs,
+        ),
         { kind: 'rejected', status: 400, code: null, detail: 'Invalid request. from: cannot be in the future. to: must be UTC', retryable: null },
     );
 });
@@ -62,7 +79,16 @@ test('status classes map to their kinds', () => {
 
 test('describeFailure tells the model what to do next', () => {
     assert.equal(
-        describeFailure({ kind: 'rejected', status: 422, code: 'partial_month_range', detail: 'Use startDate 2026-04-01 and endDate 2026-12-01 instead.', retryable: false }, CONTEXT),
+        describeFailure(
+            {
+                kind: 'rejected',
+                status: 422,
+                code: 'partial_month_range',
+                detail: 'Use startDate 2026-04-01 and endDate 2026-12-01 instead.',
+                retryable: false,
+            },
+            CONTEXT,
+        ),
         'PerfectScale rejected the request (422 partial_month_range): Use startDate 2026-04-01 and endDate 2026-12-01 instead. Call ps_realized_savings_summary again with start_date and end_date set to that range.',
     );
     assert.equal(
@@ -105,4 +131,16 @@ test('describeFailure tells the model what to do next', () => {
     assert.match(describeFailure({ kind: 'forbidden', effect: 'write' }, CONTEXT), /Read Only/);
     assert.match(describeFailure({ kind: 'not_ready', what: 'unevictable-pods snapshot' }, CONTEXT), /still processing the unevictable-pods snapshot/);
     assert.equal(describeFailure({ kind: 'usage', message: 'Pass cluster.' }, CONTEXT), 'Pass cluster.');
+});
+
+test('a call that reached its time limit says whether a change may have happened', () => {
+    assert.equal(
+        describeFailure({ kind: 'timed_out', sent: true, effect: 'read' }, CONTEXT),
+        'This call reached its time limit of 50 seconds before PerfectScale answered. One retry later may succeed, and it costs at least one API request. Responses are cached for up to 5 minutes, so repeating a call made in that time is normally still free.',
+    );
+    assert.equal(
+        describeFailure({ kind: 'timed_out', sent: true, effect: 'write' }, CONTEXT),
+        'This call reached its time limit of 50 seconds before PerfectScale answered. The change was sent and may have taken effect. Check its result with a read tool before you try it again.',
+    );
+    assert.match(describeFailure({ kind: 'timed_out', sent: false, effect: 'write' }, CONTEXT), /One retry later may succeed/);
 });

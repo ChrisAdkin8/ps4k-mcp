@@ -36,6 +36,11 @@ export type Failure =
     | { readonly kind: 'redirected'; readonly status: number }
     /** 5xx, a network error, a timeout, or a response that broke off after its headers. `status` is `null` when no complete response arrived. */
     | { readonly kind: 'unavailable'; readonly status: number | null; readonly retryable: boolean }
+    /**
+     * The tool call reached PS4K_MCP_CALL_TIMEOUT_SECONDS. `sent` says whether the request it was on
+     * had left this server, so the text never claims that nothing happened when something may have.
+     */
+    | { readonly kind: 'timed_out'; readonly sent: boolean; readonly effect: 'read' | 'write' }
     /** A 2xx body this server could not parse. `where` is a JSON path, never payload content. */
     | { readonly kind: 'unexpected_response'; readonly operation: string; readonly where: string }
     /** Arguments that are well-typed but cannot work together, or a cursor from another query. */
@@ -147,6 +152,8 @@ export interface FailureContext {
     /** Tool that failed, so the text can say "call <tool> again with ...". */
     readonly toolName: string;
     readonly cacheTtlSeconds: number;
+    /** PS4K_MCP_CALL_TIMEOUT_SECONDS. */
+    readonly callTimeoutSeconds: number;
     /** Requests the failed tool call had put on the wire. "Nothing was sent" is said only when this is 0. */
     readonly requestsSent: number;
 }
@@ -190,7 +197,10 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
             return [`Not found: ${sentence(failure.what)}`, failure.hint === null ? '' : sentence(failure.hint)].filter(Boolean).join(' ');
         case 'rejected': {
             const code = failure.code === null ? `${failure.status}` : `${failure.status} ${failure.code}`;
-            const head = failure.detail === '' ? `PerfectScale rejected the request (${code}).` : `PerfectScale rejected the request (${code}): ${sentence(failure.detail)}`;
+            const head =
+                failure.detail === ''
+                    ? `PerfectScale rejected the request (${code}).`
+                    : `PerfectScale rejected the request (${code}): ${sentence(failure.detail)}`;
             const next =
                 failure.code === 'partial_month_range'
                     ? `Call ${context.toolName} again with start_date and end_date set to that range.`
@@ -239,10 +249,15 @@ export function describeFailure(failure: Failure, context: FailureContext): stri
                 failure.status === null
                     ? 'The call to PerfectScale failed or timed out, or this server failed while handling it.'
                     : `PerfectScale failed with HTTP ${failure.status}.`;
-            const next = failure.retryable
-                ? 'One retry later may succeed, and it costs one API request.'
-                : 'Retrying the same call is unlikely to help.';
+            const next = failure.retryable ? 'One retry later may succeed, and it costs one API request.' : 'Retrying the same call is unlikely to help.';
             return `${what} ${next}`;
+        }
+        case 'timed_out': {
+            const what = `This call reached its time limit of ${plural(context.callTimeoutSeconds, 'second')} before PerfectScale answered.`;
+            if (failure.effect === 'write' && failure.sent) {
+                return `${what} The change was sent and may have taken effect. Check its result with a read tool before you try it again.`;
+            }
+            return `${what} One retry later may succeed, and it costs at least one API request. ${stillCached}`;
         }
         case 'unexpected_response':
             return `PerfectScale answered ${failure.operation} in a shape this server does not understand (at ${failure.where}). The server needs an update. Do not retry.`;

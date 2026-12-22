@@ -30,7 +30,10 @@ const podRowSchema = z.looseObject({
     namespace: z.string().catch(''),
     workload: z.looseObject({ name: z.string().nullish().catch(null), type: z.string().catch('') }).catch({ name: null, type: '' }),
     reasons: z.array(z.looseObject({ reason: z.string().catch(''), reasonCode: z.string().nullish().catch(null) })).catch([]),
-    spec: z.looseObject({ nodeGroup: z.string().nullish().catch(null) }).nullish().catch(null),
+    spec: z
+        .looseObject({ nodeGroup: z.string().nullish().catch(null) })
+        .nullish()
+        .catch(null),
     blockedNodeCount: z.number().nullish().catch(null),
     blockedCostHourly: money.nullish().catch(null),
     mute: z.boolean().catch(false),
@@ -38,7 +41,10 @@ const podRowSchema = z.looseObject({
 
 const snapshotMetaSchema = z.looseObject({
     snapshotTime: z.string().nullish().catch(null),
-    summary: z.record(z.string(), z.union([z.number(), z.string()])).nullish().catch(null),
+    summary: z
+        .record(z.string(), z.union([z.number(), z.string()]))
+        .nullish()
+        .catch(null),
 });
 
 const mutedWorkloadSchema = z.looseObject({
@@ -150,8 +156,7 @@ function podRow(row: z.output<typeof podRowSchema>): JsonObject {
 const listPods = listTool({
     name: 'ps_list_unevictable_pods',
     title: 'List unevictable pods',
-    description:
-        'Pods that block node scale-down in a cluster. One row per pod with its reasons and the hourly cost it blocks, highest cost first.',
+    description: 'Pods that block node scale-down in a cluster. One row per pod with its reasons and the hourly cost it blocks, highest cost first.',
     filters: z.object({
         cluster: clusterArg,
         namespace: z.array(z.string()).optional(),

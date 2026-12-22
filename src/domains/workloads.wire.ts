@@ -24,7 +24,9 @@ const containerSchema = z.looseObject({
     resources: z
         .looseObject({ current: resourcesSchema, recommended: resourcesSchema })
         .catch({ current: resourcesSchema.parse({}), recommended: resourcesSchema.parse({}) }),
-    usage: z.looseObject({ cpuCores: percentilesSchema, memoryMiB: percentilesSchema }).catch({ cpuCores: percentilesSchema.parse({}), memoryMiB: percentilesSchema.parse({}) }),
+    usage: z
+        .looseObject({ cpuCores: percentilesSchema, memoryMiB: percentilesSchema })
+        .catch({ cpuCores: percentilesSchema.parse({}), memoryMiB: percentilesSchema.parse({}) }),
 });
 
 export type Container = z.output<typeof containerSchema>;

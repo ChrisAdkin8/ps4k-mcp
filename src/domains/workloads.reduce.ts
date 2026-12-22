@@ -13,9 +13,7 @@ export const METRICS = ['wasted_cost', 'potential_savings', 'total_cost', 'cost_
 
 export type WorkloadMetric = (typeof METRICS)[number];
 
-export type GroupBy =
-    | { readonly by: 'namespace' | 'type' | 'automation' | 'indicator' }
-    | { readonly by: 'label'; readonly key: string };
+export type GroupBy = { readonly by: 'namespace' | 'type' | 'automation' | 'indicator' } | { readonly by: 'label'; readonly key: string };
 
 type WorkloadTotals = { readonly cost_30d: number; readonly wasted_30d: number; readonly potential_savings_30d: number };
 
@@ -138,7 +136,8 @@ export function rankWorkloads(list: readonly Workload[], metric: WorkloadMetric,
         metric === 'name'
             ? (a: Workload, b: Workload) => sign * a.name.localeCompare(b.name)
             : metric === 'risk'
-              ? (a: Workload, b: Workload) => compareFigures(maxSeverity(a, 'risk'), maxSeverity(b, 'risk'), sign) || compareFigures(a.cost.total, b.cost.total, sign)
+              ? (a: Workload, b: Workload) =>
+                    compareFigures(maxSeverity(a, 'risk'), maxSeverity(b, 'risk'), sign) || compareFigures(a.cost.total, b.cost.total, sign)
               : (a: Workload, b: Workload) => compareFigures(metricOf(a, metric), metricOf(b, metric), sign);
     return [...list].sort((a, b) => primary(a, b) || byId(a, b));
 }
@@ -196,12 +195,7 @@ function groupKeys(workload: Workload, groupBy: GroupBy): readonly string[] {
  * One pass over the list. A workload with several indicators counts once in each indicator
  * group, and a workload without the label lands in the group "(none)".
  */
-export function groupWorkloads(
-    list: readonly Workload[],
-    groupBy: GroupBy,
-    metric: WorkloadMetric,
-    order: Order | undefined,
-): readonly WorkloadGroup[] {
+export function groupWorkloads(list: readonly Workload[], groupBy: GroupBy, metric: WorkloadMetric, order: Order | undefined): readonly WorkloadGroup[] {
     const members = new Map<string, Workload[]>();
     for (const workload of list) {
         for (const key of groupKeys(workload, groupBy)) {
@@ -240,7 +234,9 @@ export function groupWorkloads(
     };
     const direction = order ?? (metric === 'name' ? 'asc' : 'desc');
     const primary = metric === 'name' ? (a: Ranked, b: Ranked) => a.group.key.localeCompare(b.group.key) : (a: Ranked, b: Ranked) => value(a) - value(b);
-    return groups.sort(compareBy(primary, direction, (a, b) => (a.group.key < b.group.key ? -1 : a.group.key > b.group.key ? 1 : 0))).map((entry) => entry.group);
+    return groups
+        .sort(compareBy(primary, direction, (a, b) => (a.group.key < b.group.key ? -1 : a.group.key > b.group.key ? 1 : 0)))
+        .map((entry) => entry.group);
 }
 
 /** `Name:severity`, or the name alone when PerfectScale sent no severity. */

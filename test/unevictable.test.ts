@@ -48,8 +48,26 @@ test('ps_list_unevictable_pods reads /unevictable-pods with a written filter and
         snapshot_time: '2026-12-21T09:00:00Z',
         summary: { totalPods: 400, unevictablePods: 2, mute: 0, totalNodes: 20 },
         pods: [
-            { id: 'p1', name: 'pod-p1', namespace: 'payments', workload: 'Deployment/api-p1', node_group: 'general', reasons: ['pod_disruption_budget'], blocked_cost_hourly: 0.421, blocked_nodes: 1 },
-            { id: 'p2', name: 'pod-p2', namespace: 'payments', workload: 'Deployment/api-p2', node_group: 'general', reasons: ['PDB Violation'], blocked_cost_hourly: 0.1, blocked_nodes: 1 },
+            {
+                id: 'p1',
+                name: 'pod-p1',
+                namespace: 'payments',
+                workload: 'Deployment/api-p1',
+                node_group: 'general',
+                reasons: ['pod_disruption_budget'],
+                blocked_cost_hourly: 0.421,
+                blocked_nodes: 1,
+            },
+            {
+                id: 'p2',
+                name: 'pod-p2',
+                namespace: 'payments',
+                workload: 'Deployment/api-p2',
+                node_group: 'general',
+                reasons: ['PDB Violation'],
+                blocked_cost_hourly: 0.1,
+                blocked_nodes: 1,
+            },
         ],
         returned: 2,
         meta: { as_of: '2026-12-21T10:42:07Z', api_budget: { remaining: 7, resets_in_s: 60 } },
@@ -74,7 +92,10 @@ test('a filter value the syntax cannot express fails before any request', async 
     const h = await connect();
     const result = await h.call('ps_list_unevictable_pods', { cluster: PROD, namespace: ['a,b'] });
     assert.equal(result.isError, true);
-    assert.equal(result.text, 'namespace value "a,b" contains | , or :, which the PerfectScale filter syntax cannot express. Drop that value and filter the rows yourself.');
+    assert.equal(
+        result.text,
+        'namespace value "a,b" contains | , or :, which the PerfectScale filter syntax cannot express. Drop that value and filter the rows yourself.',
+    );
     assert.equal(h.fake.requests.length, 0);
     await h.close();
 });
@@ -86,7 +107,10 @@ test('a snapshot still processing (202) says so and is not cached', async () => 
     h.fake.failNext(PODS, { status: 202, body: { status: 'processing' } });
     const pending = await h.call('ps_list_unevictable_pods', { cluster: PROD });
     assert.equal(pending.isError, true);
-    assert.equal(pending.text, 'PerfectScale is still processing the unevictable-pods snapshot. Try again in about a minute. Each retry costs one API request.');
+    assert.equal(
+        pending.text,
+        'PerfectScale is still processing the unevictable-pods snapshot. Try again in about a minute. Each retry costs one API request.',
+    );
     const ready = await h.call('ps_list_unevictable_pods', { cluster: PROD });
     assert.equal(ready.json?.returned, 1);
     assert.equal(h.fake.count(PODS), 2);
@@ -98,7 +122,13 @@ test('a snapshot that failed processing (422) is not blamed on the arguments, an
     h.fake.seedClusters(CLUSTERS);
     h.fake.seed(PODS, [pod('p1', '1', 'strict_affinity')]);
     h.fake.respond(POD, pod('p1', '1', 'strict_affinity'));
-    const problem = { type: 'about:blank', title: 'Unprocessable Entity', status: 422, code: 'snapshot_processing_failed', detail: 'snapshot processing failed' };
+    const problem = {
+        type: 'about:blank',
+        title: 'Unprocessable Entity',
+        status: 422,
+        code: 'snapshot_processing_failed',
+        detail: 'snapshot processing failed',
+    };
     const head = 'PerfectScale could not process the unevictable-pods snapshot (422 snapshot_processing_failed): snapshot processing failed.';
 
     h.fake.failNext(PODS, { status: 422, body: { ...problem, retryable: false } });
@@ -117,7 +147,17 @@ test('a snapshot that failed processing (422) is not blamed on the arguments, an
         'PerfectScale could not process the unevictable-pods snapshot (422): processing failed. The arguments are not the cause. PerfectScale did not say whether a retry can help.',
     );
 
-    h.fake.failNext(PODS, { status: 400, body: { type: 'about:blank', title: 'Bad Request', status: 400, code: 'filter_key_not_supported', retryable: false, detail: 'filter key reasonCode is not supported' } });
+    h.fake.failNext(PODS, {
+        status: 400,
+        body: {
+            type: 'about:blank',
+            title: 'Bad Request',
+            status: 400,
+            code: 'filter_key_not_supported',
+            retryable: false,
+            detail: 'filter key reasonCode is not supported',
+        },
+    });
     const invalid = await h.call('ps_list_unevictable_pods', { cluster: PROD });
     assert.equal(
         invalid.text,
@@ -154,11 +194,27 @@ test('ps_list_unevictable_mutes lists who muted what', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
     h.fake.seed('GET /clusters/{clusterUid}/unevictable-muted-workloads', [
-        { clusterUid: PROD, id: 'payments-Deployment-api', namespace: 'payments', workloadName: 'api', note: 'PDB on purpose', createdBy: 'ops@example.com', createTime: '2026-10-01T00:00:00Z', updateTime: '2026-10-01T00:00:00Z' },
+        {
+            clusterUid: PROD,
+            id: 'payments-Deployment-api',
+            namespace: 'payments',
+            workloadName: 'api',
+            note: 'PDB on purpose',
+            createdBy: 'ops@example.com',
+            createTime: '2026-10-01T00:00:00Z',
+            updateTime: '2026-10-01T00:00:00Z',
+        },
     ]);
     const result = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
     assert.deepEqual(result.json?.muted_workloads, [
-        { workload_id: 'payments-Deployment-api', namespace: 'payments', workload: 'api', note: 'PDB on purpose', muted_by: 'ops@example.com', muted_at: '2026-10-01T00:00:00Z' },
+        {
+            workload_id: 'payments-Deployment-api',
+            namespace: 'payments',
+            workload: 'api',
+            note: 'PDB on purpose',
+            muted_by: 'ops@example.com',
+            muted_at: '2026-10-01T00:00:00Z',
+        },
     ]);
     assert.deepEqual(h.fake.sent('GET /clusters/{clusterUid}/unevictable-muted-workloads')[0]?.query, { pageSize: '50' });
     await h.close();
@@ -182,7 +238,13 @@ test('one pod of a snapshot still processing (202) says so and is not cached', a
 
 test('on the list of muted workloads a 422 is a rejected request and a 202 is an answer, read and not cached', async () => {
     const MUTES = 'GET /clusters/{clusterUid}/unevictable-muted-workloads';
-    const muted = { id: 'payments-Deployment-api', namespace: 'payments', workloadName: 'api', createdBy: 'ops@example.com', createTime: '2026-10-01T00:00:00Z' };
+    const muted = {
+        id: 'payments-Deployment-api',
+        namespace: 'payments',
+        workloadName: 'api',
+        createdBy: 'ops@example.com',
+        createTime: '2026-10-01T00:00:00Z',
+    };
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
     h.fake.seed(MUTES, [muted]);
@@ -196,10 +258,16 @@ test('on the list of muted workloads a 422 is a rejected request and a 202 is an
 
     h.fake.failNext(MUTES, { status: 202, body: { data: [{ ...muted, id: 'answered-with-202' }], meta: {} } });
     const accepted = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
-    assert.deepEqual((accepted.json?.muted_workloads as { workload_id: string }[]).map((row) => row.workload_id), ['answered-with-202']);
+    assert.deepEqual(
+        (accepted.json?.muted_workloads as { workload_id: string }[]).map((row) => row.workload_id),
+        ['answered-with-202'],
+    );
 
     const next = await h.call('ps_list_unevictable_mutes', { cluster: PROD });
-    assert.deepEqual((next.json?.muted_workloads as { workload_id: string }[]).map((row) => row.workload_id), ['payments-Deployment-api']);
+    assert.deepEqual(
+        (next.json?.muted_workloads as { workload_id: string }[]).map((row) => row.workload_id),
+        ['payments-Deployment-api'],
+    );
     assert.equal(h.fake.count(MUTES), 3);
     await h.close();
 });
@@ -207,15 +275,25 @@ test('on the list of muted workloads a 422 is a rejected request and a 202 is an
 test('filterExpression writes the documented example and nothing for no filters', () => {
     assert.equal(filterExpression({ namespace: ['payments'], min_blocked_cost_hourly: 10 }), 'namespace:payments|blockedCostHourly:gte:10');
     assert.equal(filterExpression({}), undefined);
-    assert.throws(() => filterExpression({ labels: { 'a:b': 'c' } }), (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage');
+    assert.throws(
+        () => filterExpression({ labels: { 'a:b': 'c' } }),
+        (error: unknown) => error instanceof ToolError && error.failure.kind === 'usage',
+    );
 });
 
 test('a pod names its workload type/name, or by whichever of the two PerfectScale sent', async () => {
     const h = await connect();
     h.fake.seedClusters(CLUSTERS);
     const owned = (id: string, workload: Record<string, unknown>) => ({ ...pod(id, '1', null), workload });
-    h.fake.seed(PODS, [owned('p1', { name: 'api', type: 'Deployment' }), owned('p2', { name: 'api', type: '' }), owned('p3', { name: null, type: 'Deployment' })]);
+    h.fake.seed(PODS, [
+        owned('p1', { name: 'api', type: 'Deployment' }),
+        owned('p2', { name: 'api', type: '' }),
+        owned('p3', { name: null, type: 'Deployment' }),
+    ]);
     const result = await h.call('ps_list_unevictable_pods', { cluster: PROD });
-    assert.deepEqual((result.json?.pods as { workload: unknown }[]).map((row) => row.workload), ['Deployment/api', 'api', 'Deployment']);
+    assert.deepEqual(
+        (result.json?.pods as { workload: unknown }[]).map((row) => row.workload),
+        ['Deployment/api', 'api', 'Deployment'],
+    );
     await h.close();
 });

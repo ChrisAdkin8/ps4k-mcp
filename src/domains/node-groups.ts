@@ -125,8 +125,7 @@ const recommendationLimitArg = z.number().int().min(1).max(20).optional().descri
 const listNodeGroups = listTool({
     name: 'ps_list_node_groups',
     title: 'List node groups',
-    description:
-        'InfraFit node groups of a cluster with utilization, cost and a compact view of the node-type or Karpenter recommendations.',
+    description: 'InfraFit node groups of a cluster with utilization, cost and a compact view of the node-type or Karpenter recommendations.',
     filters: z.object({
         cluster: clusterArg,
         period: periodArg,
@@ -165,8 +164,7 @@ const listNodeGroups = listTool({
 const getNodeGroup = readTool({
     name: 'ps_get_node_group',
     title: 'Get node group',
-    description:
-        'One node group in full, including recommended node types or the Karpenter change list and patched NodePool.',
+    description: 'One node group in full, including recommended node types or the Karpenter change list and patched NodePool.',
     input: z.object({
         cluster: clusterArg,
         node_group: z.string().min(1).describe('The id of a row from ps_list_node_groups.'),
