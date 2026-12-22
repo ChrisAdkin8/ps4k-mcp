@@ -24,7 +24,10 @@ test('nothing in src/ writes to stdout, which is the protocol channel in stdio m
  * - `shared.ts` holds the rules that more than one domain uses.
  * - `<domain>.<part>.ts` is a helper of `<domain>.ts`, which must exist.
  * - Any other file is a domain, and `index.ts` registers its tools and endpoints.
- * Only a domain exports `tools` or `endpoints`, so a tool cannot hide in a file that is not registered.
+ * Only a domain exports `tools` or `endpoints`, so a file cannot hold either without being registered.
+ * This test does not see a tool that a domain declares and leaves out of its `tools` array. The
+ * type check refuses that tool as a declaration nothing reads (`noUnusedLocals`), as long as the
+ * file does not export it.
  */
 test('every file in src/domains/ is the index, the shared rules, a registered domain, or a helper next to its domain', async () => {
     const { allEndpoints, allTools } = await import('../src/domains/index.js');
